@@ -20,21 +20,26 @@ reward:
   wait_scale: 60.0
   abandon_penalty: 5.0
   stop_penalty: 0.02
+  pickup_penalty: 1.0
 
 sim:
   drain_seconds: 300
   wait_hold_seconds: 10
-  allow_wait: true
+  allow_wait: false
+  obs_use_direction: true
   max_steps: 5000
 
 agent:
-  kind: tabular
-  gamma: 0.99
+  kind: dqn
+  gamma: 1.0
   alpha: 0.2
   epsilon_start: 1.0
   epsilon_end: 0.05
   epsilon_decay_steps: 500
   use_direction: true
+  n_step: 5
+  replay_size: 2000
+  updates_per_step: 2
   dqn:
     hidden: 32
     lr: 0.001
@@ -65,11 +70,14 @@ output:
 experiments:
   seeds: [0, 1, 2]
   ablation_seeds: [0, 1, 2]
-  main_agents: [tabular]
+  main_agents: [dqn]
   baselines: [random, nearest, collective]
-  ablations: [no_wait_action]
+  ablations: [with_wait_action]
   stress: [car_out]
   stress_seeds: [0, 1, 2]
+  main_train_episodes: 2
+  ablation_train_episodes: 2
+  stress_train_episodes: 1
 
 demo:
   host: 127.0.0.1

@@ -21,21 +21,26 @@ reward:
   wait_scale: 60.0
   abandon_penalty: 5.0
   stop_penalty: 0.02
+  pickup_penalty: 1.0
 
 sim:
   drain_seconds: 300
   wait_hold_seconds: 10
-  allow_wait: true
+  allow_wait: false
+  obs_use_direction: true
   max_steps: 2000
 
 agent:
   kind: tabular
-  gamma: 0.99
+  gamma: 1.0
   alpha: 0.2
   epsilon_start: 1.0
   epsilon_end: 0.05
   epsilon_decay_steps: 4000
   use_direction: true
+  n_step: 10
+  replay_size: 20000
+  updates_per_step: 4
   dqn:
     hidden: 64
     lr: 0.001

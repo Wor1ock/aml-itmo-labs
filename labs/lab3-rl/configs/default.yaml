@@ -20,33 +20,38 @@ reward:
   wait_scale: 60.0
   abandon_penalty: 5.0
   stop_penalty: 0.02
+  pickup_penalty: 1.0
 
 sim:
   drain_seconds: 1800
   wait_hold_seconds: 15
-  allow_wait: true
+  allow_wait: false
+  obs_use_direction: true
   max_steps: 50000
 
 agent:
-  kind: tabular
-  gamma: 0.99
+  kind: dqn
+  gamma: 1.0
   alpha: 0.15
   epsilon_start: 1.0
   epsilon_end: 0.05
-  epsilon_decay_steps: 20000
+  epsilon_decay_steps: 30000
   use_direction: true
+  n_step: 20
+  replay_size: 50000
+  updates_per_step: 4
   dqn:
     hidden: 128
     lr: 0.001
     batch_size: 64
     buffer_size: 50000
-    target_sync: 500
-    warmup: 500
-    train_every: 4
+    target_sync: 200
+    warmup: 200
+    train_every: 3
     double: true
 
 train:
-  episodes: 120
+  episodes: 200
   seed: 0
   eval_every: 20
   eval_episode_seed: 777
@@ -55,7 +60,7 @@ train:
 eval:
   episodes: 6
   seeds: [0, 1, 2, 3, 4]
-  ablation_episodes: 5
+  ablation_episodes: 4
 
 output:
   out_dir: outputs
@@ -65,9 +70,9 @@ output:
 experiments:
   seeds: [0, 1, 2, 3, 4]
   ablation_seeds: [0, 1, 2]
-  main_agents: [tabular, dqn]
+  main_agents: [dqn, tabular]
   baselines: [random, round_robin, nearest, collective, oracle]
-  ablations: [no_abandon_penalty, high_stop_penalty, no_direction_state, no_wait_action]
+  ablations: [with_wait_action, no_direction_state, no_abandon_penalty, high_stop_penalty, no_pickup_shaping]
   stress: [morning_peak, evening_peak, lunch_two_way, car_out]
   stress_seeds: [0, 1, 2]
 

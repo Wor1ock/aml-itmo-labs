@@ -99,11 +99,12 @@ class RewardConfig:
     wait_scale: float = 60.0
     abandon_penalty: float = 5.0
     stop_penalty: float = 0.02
+    pickup_penalty: float = 0.0
 
     def __post_init__(self) -> None:
         if self.wait_scale <= 0:
             raise ConfigError("reward.wait_scale must be positive")
-        if self.abandon_penalty < 0 or self.stop_penalty < 0:
+        if self.abandon_penalty < 0 or self.stop_penalty < 0 or self.pickup_penalty < 0:
             raise ConfigError("penalties must be non-negative")
 
 
@@ -111,7 +112,8 @@ class RewardConfig:
 class SimConfig:
     drain_seconds: float = 1800.0
     wait_hold_seconds: float = 15.0
-    allow_wait: bool = True
+    allow_wait: bool = False
+    obs_use_direction: bool = True
     max_steps: int = 50000
 
     def __post_init__(self) -> None:
@@ -141,13 +143,16 @@ class DQNConfig:
 
 @dataclass(frozen=True)
 class AgentConfig:
-    kind: str = "tabular"
-    gamma: float = 0.99
+    kind: str = "dqn"
+    gamma: float = 1.0
     alpha: float = 0.15
     epsilon_start: float = 1.0
     epsilon_end: float = 0.05
-    epsilon_decay_steps: int = 20000
+    epsilon_decay_steps: int = 30000
     use_direction: bool = True
+    n_step: int = 20
+    replay_size: int = 50000
+    updates_per_step: int = 4
     dqn: DQNConfig = field(default_factory=DQNConfig)
 
     def __post_init__(self) -> None:
@@ -161,11 +166,13 @@ class AgentConfig:
             raise ConfigError("epsilon values must satisfy 0 <= end <= start <= 1")
         if self.epsilon_decay_steps < 1:
             raise ConfigError("agent.epsilon_decay_steps must be positive")
+        if self.n_step < 1 or self.replay_size < 1 or self.updates_per_step < 1:
+            raise ConfigError("n_step, replay_size and updates_per_step must be positive")
 
 
 @dataclass(frozen=True)
 class TrainConfig:
-    episodes: int = 120
+    episodes: int = 200
     seed: int = 0
     eval_every: int = 20
     eval_episode_seed: int = 777
@@ -204,16 +211,20 @@ class OutputConfig:
 class ExperimentsConfig:
     seeds: tuple[int, ...] = (0, 1, 2, 3, 4)
     ablation_seeds: tuple[int, ...] = (0, 1, 2)
-    main_agents: tuple[str, ...] = ("tabular", "dqn")
+    main_agents: tuple[str, ...] = ("dqn", "tabular")
     baselines: tuple[str, ...] = BASELINES
     ablations: tuple[str, ...] = (
+        "with_wait_action",
+        "no_direction_state",
         "no_abandon_penalty",
         "high_stop_penalty",
-        "no_direction_state",
-        "no_wait_action",
+        "no_pickup_shaping",
     )
     stress: tuple[str, ...] = ("morning_peak", "evening_peak", "lunch_two_way", "car_out")
     stress_seeds: tuple[int, ...] = (0, 1, 2)
+    main_train_episodes: int = 0
+    ablation_train_episodes: int = 0
+    stress_train_episodes: int = 0
 
     def __post_init__(self) -> None:
         if len(self.seeds) < 3 or len(self.ablation_seeds) < 3:
@@ -284,6 +295,9 @@ def _parse_schedule(value: Any) -> tuple[DemandSegment, ...]:
     for item in value:
         if isinstance(item, DemandSegment):
             segments.append(item)
+            continue
+        if isinstance(item, dict):
+            segments.append(DemandSegment(**item))
             continue
         if not isinstance(item, (list, tuple)) or len(item) != 4:
             raise ConfigError("demand.schedule entries must be [start, end, rate, pattern]")

@@ -15,6 +15,7 @@ class Passenger:
     assigned: int | None = None
     board_time: float | None = None
     exit_time: float | None = None
+    exit_floor: int | None = None
     outcome: str = "waiting"  # waiting | onboard | served | abandoned
 
     @property

@@ -17,6 +17,7 @@ import numpy as np
 from gymnasium import spaces
 
 from ..config import Config, DemandSegment
+from ..travel import eta_seconds
 from .model import Car, Passenger
 
 CAR_FEATURES = 7
@@ -38,7 +39,8 @@ class ElevatorEnv(gym.Env[np.ndarray, int]):
         self.n_cars = b.cars
         self.capacity = b.capacity
         self.allow_wait = cfg.sim.allow_wait
-        self.action_space = spaces.Discrete(self.n_cars + (1 if self.allow_wait else 0))
+        self.n_actions = self.n_cars + (1 if self.allow_wait else 0)
+        self.action_space = spaces.Discrete(self.n_actions)  # type: ignore[assignment]
         self.obs_dim = CAR_FEATURES * self.n_cars + FLOOR_FEATURES * self.n_floors + GLOBAL_FEATURES
         self.observation_space = spaces.Box(
             low=-2.0, high=50.0, shape=(self.obs_dim,), dtype=np.float32
@@ -147,9 +149,16 @@ class ElevatorEnv(gym.Env[np.ndarray, int]):
         abandon0 = self.n_abandoned
         stops0 = self.n_stops
         passenger = self.decision
+        shape = 0.0
         if action == self.n_cars:
             self.eligible[passenger.pid] = self.now + self.cfg.sim.wait_hold_seconds
         else:
+            car = self.cars[int(action)]
+            if self.cfg.reward.pickup_penalty > 0:
+                eta = eta_seconds(self, car, passenger.origin)
+                if car.load >= self.capacity:
+                    eta += 60.0
+                shape = -self.cfg.reward.pickup_penalty * eta / self.cfg.reward.wait_scale
             self._assign(passenger, int(action))
         self.decision = None
         self._step_count += 1
@@ -158,12 +167,14 @@ class ElevatorEnv(gym.Env[np.ndarray, int]):
             -(self.wait_integral - wait0) / self.cfg.reward.wait_scale
             - self.cfg.reward.abandon_penalty * (self.n_abandoned - abandon0)
             - self.cfg.reward.stop_penalty * (self.n_stops - stops0)
+            + shape
         )
         info = self._info()
         info["reward_parts"] = {
             "wait": -(self.wait_integral - wait0) / self.cfg.reward.wait_scale,
             "abandon": -self.cfg.reward.abandon_penalty * (self.n_abandoned - abandon0),
             "stop": -self.cfg.reward.stop_penalty * (self.n_stops - stops0),
+            "pickup": shape,
         }
         return self._observation(), float(reward), self.terminated, self.truncated, info
 
@@ -278,6 +289,7 @@ class ElevatorEnv(gym.Env[np.ndarray, int]):
             if p.dest == car.floor:
                 p.outcome = "served"
                 p.exit_time = self.now
+                p.exit_floor = car.floor
                 self.served.append(p)
             else:
                 remaining.append(p)
@@ -360,13 +372,14 @@ class ElevatorEnv(gym.Env[np.ndarray, int]):
         d = self.cfg.demand
         target = self.decision
         denom = max(1, self.n_floors - 1)
+        use_direction = self.cfg.sim.obs_use_direction
         obs: list[float] = []
         for car in self.cars:
             travel = abs(car.target - car.floor) if car.target is not None else 0
             obs.extend(
                 [
                     (car.floor - 1) / denom,
-                    float(car.direction),
+                    float(car.direction) if use_direction else 0.0,
                     car.load / self.capacity,
                     len(car.stops) / max(1, b.floors),
                     len([p for p in self.waiting if p.assigned == car.index]) / self.capacity,
@@ -399,7 +412,7 @@ class ElevatorEnv(gym.Env[np.ndarray, int]):
                 (sum(waits) / len(waits) / d.patience_mean) if waits else 0.0,
                 self.n_abandoned / max(1, self.arrival_idx),
                 (target.wait(self.now) / d.patience_mean) if target else 0.0,
-                float(target.direction) if target else 0.0,
+                float(target.direction) if target and use_direction else 0.0,
                 (target.origin - 1) / denom if target else 0.0,
                 onboard / max(1, self.capacity * self.n_cars),
                 origin_queue / max(1, 2 * self.n_cars),
@@ -442,6 +455,11 @@ class ElevatorEnv(gym.Env[np.ndarray, int]):
         down = sum(1 for p in self.waiting if p.origin == floor and p.direction < 0)
         return up, down
 
+    def wait_values(self) -> list[float]:
+        """Waiting time of every resolved passenger (served or abandoned)."""
+        resolved = self.served + self.abandoned
+        return [max(0.0, (p.exit_time or self.now) - p.arrive) for p in resolved]
+
     def metrics(self) -> dict[str, float]:
         resolved = self.served + self.abandoned
         waits = [max(0.0, (p.exit_time or self.now) - p.arrive) for p in resolved]
@@ -482,6 +500,22 @@ class ElevatorEnv(gym.Env[np.ndarray, int]):
             - self.cfg.reward.abandon_penalty * self.n_abandoned
             - self.cfg.reward.stop_penalty * self.n_stops
         )
+
+    def lower_bound(self) -> float:
+        """Pessimistic bound on the remaining episode cost.
+
+        Every unresolved passenger waits at most ``patience_max`` seconds and
+        abandons at most once, and needs at most two stops. Used to initialise
+        unseen Q entries so that untried actions never look free.
+        """
+        remaining = (
+            (len(self.arrivals) - self.arrival_idx)
+            + len(self.waiting)
+            + sum(car.load for car in self.cars)
+        )
+        per_pax = self.cfg.demand.patience_max / self.cfg.reward.wait_scale
+        per_pax += self.cfg.reward.abandon_penalty + 2 * self.cfg.reward.stop_penalty
+        return -float(remaining) * per_pax
 
     # -------------------------------------------------------------- snapshot
 

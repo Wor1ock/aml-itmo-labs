@@ -12,6 +12,13 @@ _FORMAT = "%(asctime)s | %(levelname)-7s | %(message)s"
 
 def setup_logging(log_file: Path | None = None, level: int = logging.INFO) -> logging.Logger:
     """Configure the project logger with a console handler and an optional file handler."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8")
+            except (ValueError, OSError):
+                pass
     logger = logging.getLogger(LOGGER_NAME)
     logger.setLevel(level)
     logger.handlers.clear()
