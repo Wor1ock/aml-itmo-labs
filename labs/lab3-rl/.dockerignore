@@ -3,7 +3,10 @@
 .uv
 outputs
 outputs_smoke
+outputs_demo
 report
+report_smoke
+report_demo
 __pycache__
 *.pyc
 .mypy_cache
