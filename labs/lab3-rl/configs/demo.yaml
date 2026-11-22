@@ -1,0 +1,81 @@
+# Compact shift-change scenario for the browser demo: about twenty passengers
+# in fifteen minutes, three cars, eight floors.
+
+building:
+  floors: 8
+  cars: 3
+  capacity: 6
+  seconds_per_floor: 2.0
+  door_seconds: 5.0
+
+demand:
+  day_seconds: 900
+  patience_mean: 180
+  patience_min: 20
+  patience_max: 420
+  schedule:
+    - [0, 450, 0.025, up]
+    - [450, 900, 0.025, down]
+
+reward:
+  wait_scale: 60.0
+  abandon_penalty: 5.0
+  stop_penalty: 0.02
+
+sim:
+  drain_seconds: 300
+  wait_hold_seconds: 10
+  allow_wait: true
+  max_steps: 2000
+
+agent:
+  kind: tabular
+  gamma: 0.99
+  alpha: 0.2
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  epsilon_decay_steps: 4000
+  use_direction: true
+  dqn:
+    hidden: 64
+    lr: 0.001
+    batch_size: 32
+    buffer_size: 10000
+    target_sync: 100
+    warmup: 64
+    train_every: 2
+    double: true
+
+train:
+  episodes: 300
+  seed: 0
+  eval_every: 50
+  eval_episode_seed: 777
+  device: cpu
+
+eval:
+  episodes: 2
+  seeds: [0, 1, 2]
+  ablation_episodes: 1
+
+output:
+  out_dir: outputs_demo
+  report_dir: report_demo
+  run_name: demo
+
+experiments:
+  seeds: [0, 1, 2]
+  ablation_seeds: [0, 1, 2]
+  main_agents: [tabular]
+  baselines: [random, nearest, collective]
+  ablations: []
+  stress: []
+  stress_seeds: [0, 1, 2]
+
+demo:
+  host: 0.0.0.0
+  port: 8000
+  seed: 7
+  train_if_missing: true
+  bootstrap_episodes: 800
+  max_rollout_frames: 200

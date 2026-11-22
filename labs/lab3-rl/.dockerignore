@@ -1,0 +1,10 @@
+.git
+.venv
+.uv
+outputs
+outputs_smoke
+report
+__pycache__
+*.pyc
+.mypy_cache
+.pytest_cache

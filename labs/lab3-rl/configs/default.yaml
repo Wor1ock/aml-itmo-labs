@@ -1,0 +1,80 @@
+building:
+  floors: 8
+  cars: 3
+  capacity: 8
+  seconds_per_floor: 2.0
+  door_seconds: 6.0
+
+demand:
+  day_seconds: 28800
+  patience_mean: 240
+  patience_min: 20
+  patience_max: 900
+  schedule:
+    - [0, 7200, 0.035, up]
+    - [7200, 18000, 0.006, mixed]
+    - [18000, 21600, 0.020, mixed]
+    - [21600, 28800, 0.006, mixed]
+
+reward:
+  wait_scale: 60.0
+  abandon_penalty: 5.0
+  stop_penalty: 0.02
+
+sim:
+  drain_seconds: 1800
+  wait_hold_seconds: 15
+  allow_wait: true
+  max_steps: 50000
+
+agent:
+  kind: tabular
+  gamma: 0.99
+  alpha: 0.15
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  epsilon_decay_steps: 20000
+  use_direction: true
+  dqn:
+    hidden: 128
+    lr: 0.001
+    batch_size: 64
+    buffer_size: 50000
+    target_sync: 500
+    warmup: 500
+    train_every: 4
+    double: true
+
+train:
+  episodes: 120
+  seed: 0
+  eval_every: 20
+  eval_episode_seed: 777
+  device: auto
+
+eval:
+  episodes: 6
+  seeds: [0, 1, 2, 3, 4]
+  ablation_episodes: 5
+
+output:
+  out_dir: outputs
+  report_dir: report
+  run_name: main
+
+experiments:
+  seeds: [0, 1, 2, 3, 4]
+  ablation_seeds: [0, 1, 2]
+  main_agents: [tabular, dqn]
+  baselines: [random, round_robin, nearest, collective, oracle]
+  ablations: [no_abandon_penalty, high_stop_penalty, no_direction_state, no_wait_action]
+  stress: [morning_peak, evening_peak, lunch_two_way, car_out]
+  stress_seeds: [0, 1, 2]
+
+demo:
+  host: 0.0.0.0
+  port: 8000
+  seed: 7
+  train_if_missing: true
+  bootstrap_episodes: 60
+  max_rollout_frames: 400

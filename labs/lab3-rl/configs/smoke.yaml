@@ -1,0 +1,80 @@
+# Tiny end-to-end run: small building, short day, three episodes, one seed grid.
+
+building:
+  floors: 5
+  cars: 2
+  capacity: 6
+  seconds_per_floor: 2.0
+  door_seconds: 5.0
+
+demand:
+  day_seconds: 1200
+  patience_mean: 120
+  patience_min: 15
+  patience_max: 300
+  schedule:
+    - [0, 400, 0.02, up]
+    - [400, 1200, 0.01, mixed]
+
+reward:
+  wait_scale: 60.0
+  abandon_penalty: 5.0
+  stop_penalty: 0.02
+
+sim:
+  drain_seconds: 300
+  wait_hold_seconds: 10
+  allow_wait: true
+  max_steps: 5000
+
+agent:
+  kind: tabular
+  gamma: 0.99
+  alpha: 0.2
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  epsilon_decay_steps: 500
+  use_direction: true
+  dqn:
+    hidden: 32
+    lr: 0.001
+    batch_size: 16
+    buffer_size: 5000
+    target_sync: 50
+    warmup: 32
+    train_every: 2
+    double: true
+
+train:
+  episodes: 3
+  seed: 0
+  eval_every: 1
+  eval_episode_seed: 777
+  device: cpu
+
+eval:
+  episodes: 2
+  seeds: [0, 1, 2]
+  ablation_episodes: 1
+
+output:
+  out_dir: outputs_smoke
+  report_dir: report_smoke
+  run_name: smoke
+
+experiments:
+  seeds: [0, 1, 2]
+  ablation_seeds: [0, 1, 2]
+  main_agents: [tabular]
+  baselines: [random, nearest, collective]
+  ablations: [no_wait_action]
+  stress: [car_out]
+  stress_seeds: [0, 1, 2]
+
+demo:
+  host: 127.0.0.1
+  port: 8000
+  seed: 7
+  train_if_missing: true
+  bootstrap_episodes: 5
+  max_rollout_frames: 200
