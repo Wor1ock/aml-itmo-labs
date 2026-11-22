@@ -35,6 +35,10 @@ docker compose up demo       # playable page on http://localhost:8000
 then serves the page. The page is self-contained: canvas, vanilla JS and Python's
 `http.server`; no CDN and no frontend build.
 
+The image uses the CUDA 12.1 PyTorch wheel from the neighbouring lab. It runs on CPU when
+no GPU is visible; to shrink the image, point `[tool.uv.sources]` at the CPU index in
+`pyproject.toml`.
+
 ## MDP
 
 | element | definition |
