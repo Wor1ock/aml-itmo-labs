@@ -23,6 +23,9 @@ COPY configs ./configs
 COPY src ./src
 RUN uv sync --frozen
 
+# tests are needed only by the test service; copied after the install layer
+COPY tests ./tests
+
 RUN useradd --create-home --uid 1000 app \
  && mkdir -p /app/outputs /app/report /app/outputs_smoke /app/report_smoke /app/outputs_demo /app/report_demo \
  && chown -R app:app /app
