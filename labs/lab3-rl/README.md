@@ -81,7 +81,9 @@ SCAN order over claimed stops. No acceleration, energy or door-width model.
   the only way a few hundred daily episodes are enough.
 
 The tabular agent is also the "tabular vs neural" ablation. On this task the neural agent
-wins: the table loses absolute travel time and the interaction between load and route.
+wins clearly over the table: the table loses absolute travel time and the interaction
+between load and route. The DQN lands close to collective control within the seed
+interval, and the ETA oracle remains the stronger upper bound.
 
 ## Baselines
 
@@ -106,7 +108,73 @@ All baselines are evaluated on the same eval seeds and episodes as the agents.
 
 ## Results
 
-<!-- RESULTS -->
+Full grid on CPU: 29 minutes, 5 training seeds, 5 eval seeds, 6 episodes per eval seed.
+CIs are 95% t-intervals; baselines vary over eval seeds, learned agents over training
+seeds.
+
+| method | return | mean wait, s | p95, s | abandoned, % | stops/pax | fairness |
+|---|---|---|---|---|---|---|
+| random | -420.0 [-437.8; -402.2] | 41.9 | 120.6 | 9.3 | 1.82 | 1.86 |
+| round-robin | -419.4 [-436.4; -402.4] | 40.9 | 122.3 | 9.2 | 1.99 | 1.82 |
+| nearest | -385.0 [-409.0; -361.0] | 40.4 | 110.0 | 8.8 | 1.58 | 1.71 |
+| collective | -367.4 [-391.4; -343.3] | 37.9 | 106.7 | 8.0 | 1.95 | 1.72 |
+| oracle (ETA) | -341.4 [-360.6; -322.2] | 37.6 | 108.1 | 7.5 | 1.62 | 1.77 |
+| Double DQN | -373.3 [-400.5; -346.1] | 39.5 | 110.8 | 8.3 | 1.67 | 1.80 |
+| tabular Q | -433.0 [-451.0; -415.0] | 43.0 | 122.0 | 9.7 | 1.79 | 1.88 |
+
+What the numbers say:
+
+- the DQN beats random, round-robin and nearest, and is statistically on par with
+  collective control; the ETA oracle remains the upper bound;
+- the tabular agent is worse than random: the factored table cannot represent absolute
+  travel time and the load/route interaction. This is the main negative result of the
+  algorithm ablation;
+- the pickup shaping does not help: the no-shaping DQN is better, so the main result does
+  not rely on the shaping term;
+- removing the abandon penalty or raising the stop penalty does not produce a measurable
+  shortcut on this horizon; the clear reward-hacking case is the wait action;
+- the no-direction observation is statistically indistinguishable from the full one.
+
+| variant | return | mean wait, s | p95, s | abandoned, % | stops/pax |
+|---|---|---|---|---|---|
+| with wait action | -1057.8 [-2389.2; 273.6] | 78.2 | 253.0 | 26.6 | 1.52 |
+| no direction state | -371.2 [-418.7; -323.7] | 39.7 | 110.1 | 8.2 | 1.63 |
+| no abandon penalty | -431.0 [-460.1; -401.9] | 43.1 | 123.5 | 9.5 | 1.80 |
+| high stop penalty | -421.4 [-491.8; -351.1] | 42.5 | 120.3 | 9.4 | 1.73 |
+| no pickup shaping | -354.4 [-364.6; -344.2] | 38.7 | 109.0 | 7.7 | 1.65 |
+
+The wait-action CI is wide because one seed collapses much harder than the others; the
+abandoned share shows the failure more clearly than the return.
+
+### Stress test
+
+| scenario | policy | return | mean wait, s | abandoned, % |
+|---|---|---|---|---|
+| morning peak | random | -152.7 | 29.2 | 4.0 |
+| morning peak | nearest | -202.0 | 33.2 | 6.6 |
+| morning peak | collective | -162.0 | 29.4 | 4.1 |
+| morning peak | oracle | -116.2 | 29.1 | 2.5 |
+| morning peak | DQN | -149.5 | 29.8 | 4.1 |
+| evening peak | random | -168.7 | 32.5 | 4.3 |
+| evening peak | nearest | -198.5 | 37.7 | 5.8 |
+| evening peak | collective | -162.2 | 30.6 | 3.9 |
+| evening peak | oracle | -141.4 | 29.9 | 3.4 |
+| evening peak | DQN | -184.4 | 35.8 | 5.1 |
+| lunch two-way | random | -80.4 | 31.0 | 7.9 |
+| lunch two-way | nearest | -68.1 | 28.0 | 6.9 |
+| lunch two-way | collective | -64.9 | 25.5 | 6.7 |
+| lunch two-way | oracle | -55.0 | 23.9 | 5.5 |
+| lunch two-way | DQN | -76.8 | 30.9 | 8.2 |
+| car out | random | -428.1 | 42.7 | 9.5 |
+| car out | nearest | -418.1 | 42.5 | 9.5 |
+| car out | collective | -389.5 | 40.1 | 8.4 |
+| car out | oracle | -365.4 | 39.9 | 7.8 |
+| car out | DQN | -376.7 | 40.4 | 8.3 |
+
+The DQN beats collective on the morning peak and on the retrained two-car building, but
+degrades on the unseen evening and lunch flows. The oracle wins every scenario. That is
+the expected distribution-shift result: the policy transfers to the morning profile it
+was trained on and not to the reverse flow.
 
 ## Ablations
 
@@ -119,7 +187,24 @@ All baselines are evaluated on the same eval seeds and episodes as the agents.
 | no_pickup_shaping | sets `c_pickup = 0` |
 | tabular vs DQN | algorithm comparison in the main table |
 
-Each ablation runs on three seeds; the report shows mean and 95% CI.
+Each ablation runs on three seeds; the report shows mean and 95% CI. Reward-changing
+ablations are always scored with the original service cost, otherwise their returns would
+not be comparable.
+
+## Demo
+
+`docker compose up demo` opens `http://localhost:8000`. The page has two modes:
+
+- **watch the agent**: replay the trained policy frame by frame, with pause, speed, and a
+  policy selector (agent, collective, nearest, random);
+- **play yourself**: the same seed and the same passenger stream; pick a car for each
+  highlighted passenger and compare your final return, mean wait, abandoned count and
+  stop count with the agent's run.
+
+The demo uses `configs/demo.yaml`: eight floors, three cars, a fifteen-minute
+shift-change scenario with about twenty passengers. A tabular agent is trained on first
+start because it is fast; the main experimental results use the Double DQN. The demo is a
+convenience layer: the graded rollout is still `rollout.gif` from the experiment pipeline.
 
 ## Stress tests
 
@@ -149,6 +234,20 @@ The suite covers the environment contract, determinism, invariants, reward bound
 action bounds, agent updates/gradients/checkpoints, evaluation aggregation and CIs, and an
 integration run that trains, evaluates, writes both HTML reports and exercises the demo
 HTTP API.
+
+## Verification
+
+Checks run in this repository:
+
+- `uv run mypy` — clean, 29 source files;
+- `uv run pytest -q` — 34 passed;
+- `uv run python -m elevrl.cli smoke --config configs/smoke.yaml` — writes
+  `outputs_smoke/summary.json`, `report_smoke/index.html` and `report_smoke/eda.html`;
+- `docker compose run --rm smoke` — exits 0 and writes the same artefacts from inside the
+  container;
+- `docker compose up -d demo` — `/api/health` returns 200, the page contains the canvas,
+  and `/api/rollout?policy=agent` returns the recorded frames;
+- full grid — 29 minutes on CPU, 5 training seeds, 6 eval episodes per eval seed.
 
 ## Layout
 

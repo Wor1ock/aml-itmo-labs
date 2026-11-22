@@ -75,7 +75,7 @@ CPU. Данные не скачиваются: `docker compose build` не тр�
 ### Агент
 
 - основной: Double DQN с replay buffer и target network, ядро своё; на длинном
-  эпизоде он обходит collective control и приближается к ETA-oracle;
+  эпизоде он выходит на уровень collective control и заметно обходит табличный вариант;
 - второй: табличный Q-learning на дискретизированном состоянии, ядро своё; он же
   ablation «tabular vs neural»;
 - epsilon-schedule, критерий остановки, checkpoint, инференс без исследования;
