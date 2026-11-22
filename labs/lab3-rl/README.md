@@ -1,367 +1,183 @@
-# ЛР 3. Reinforcement learning: своя задача
-
-> Рабочая версия ТЗ. Общие требования и матрица применимости — в
-> [`../README.md`](../README.md). Это не официальный документ: окончательное решение
-> за преподавателем.
->
-> Вес: 1.0.
-
-## 1. Что нужно сделать
-
-Придумать и реализовать задачу обучения с подкреплением: определить среду, состояние,
-действия, награду и политику; реализовать агента; обучить его; сравнить с baseline;
-показать, что политика действительно решает задачу, а не подгоняет reward.
-
-Тема свободная, но её нужно согласовать до реализации. Нельзя в точности повторять
-задачу, которую уже делал другой студент, включая примеры с занятий. Если берёте
-стандартную среду, измените состояние, действие, reward или добавьте содержательное
-ограничение, чтобы был собственный исследовательский вопрос.
-
-## 2. Чему должна научить работа
-
-- понимать MDP: состояние, действие, переход, награда, политика, эпизод;
-- понимать разницу между supervised learning и RL: нет готовой метки, есть reward
-  и последствия действий;
-- уметь реализовать агента и объяснить, как он обучается;
-- честно оценивать политику: отдельные эпизоды, seed, baseline, разброс;
-- видеть reward hacking, нестабильность и ограничения выбранной среды.
-
-## 3. Задача и данные
-
-### 3.1. Обязательные свойства
-
-Задача должна быть настоящей последовательной задачей принятия решений:
-
-- есть состояние `s_t`, действие `a_t`, переход `s_{t+1} ~ P(·|s_t,a_t)`, награда
-  `r_t`, горизонт/эпизод;
-- действие влияет на будущее, а не только на текущий reward;
-- политика выбирает действие по состоянию; reward не является готовой меткой класса;
-- среда многошаговая; стохастичность или скрытое состояние делают задачу
-  содержательнее, но детерминированная многошаговая задача тоже допустима;
-- одношаговая задача, где reward — это правильность ответа, не является RL;
-- среда маленькая настолько, чтобы обучение на CPU было разумным;
-- поведение агента можно визуализировать (траектории, кадры, графики состояния).
-
-Если задача сводится к «по признакам предсказать метку, а reward = правильность»,
-это supervised learning, а не RL.
-
-### 3.2. Базовая траектория: energy-aware autoscaling
-
-Рекомендуемый пример (можно заменить): агент управляет числом воркеров/серверов,
-которые обслуживают очередь задач. Нужно максимизировать throughput, не превышая
-бюджет и не нарушая SLA.
-
-Одна из возможных формализаций:
-
-- состояние: длина очереди, оценка интенсивности прихода, текущая ёмкость, запас
-  до дедлайна, время суток, недавняя задержка;
-- действие: дискретный уровень ёмкости (например, 1–5 воркеров) или `{-1, 0, +1}`;
-- переход: пуассоновский приход задач, стохастическое время обслуживания, очередь;
-  эпизод — 500–1000 шагов с профилем нагрузки и всплеском;
-- reward: `throughput_reward - capacity_cost - sla_penalty - switch_penalty`;
-- baselines: фиксированная ёмкость, жадная эвристика по очереди, случайная политика;
-- метрики: средний return, доля нарушений SLA, стоимость/энергия, частота
-  переключений, sample efficiency, стабильность;
-- stress test: всплеск нагрузки, сдвиг интенсивности, изменение времени обслуживания;
-- визуализация: очередь/ёмкость/reward по времени, кривые обучения с CI, карта
-  политики «состояние → действие», поведение на всплеске.
-
-Почему это хороший пример: есть реальный trade-off, стохастика, последовательные
-решения, понятные baseline и красивая визуализация. Это не CartPole и не готовая
-среда, поэтому меньше риск повторить чужую работу. Но тему всё равно нужно согласовать.
-
-### 3.3. Альтернативы
-
-- HVAC/климат-контроль: температура, энергия, комфорт.
-- Управление светофором на синтетической дорожной сети.
-- Динамическое ценообразование: спрос, запас, выручка.
-- Рекомендательная система: последовательные рекомендации, удержание.
-- RL для refinement: итеративное улучшение текста/изображения/плана.
-- Игры, навигация, планирование ресурсов, распределение задач.
-- RL с человеческой обратной связью в маленькой симуляции.
-
-Для любой альтернативы нужны те же элементы: MDP, среда, агент, baseline, метрики,
-визуализация и анализ.
-
-### 3.4. Согласование темы и новизна
-
-До кода нужно подготовить короткое предложение (1 страница):
-
-- MDP: состояние, действие, reward, горизонт;
-- чем задача отличается от уже сданных работ и от стандартных примеров;
-- baseline и метрики;
-- почему задача маленькая и воспроизводимая;
-- что будет визуализироваться.
-
-Тема согласуется с преподавателем. Если реестр тем ведётся в чате/таблице, перед
-выбором проверить его. Формулировка «я сделал CartPole» без модификации не подходит.
-
-## 4. Метод
-
-### 4.1. Среда
-
-- Интерфейс Gymnasium: `reset(seed=...) -> (obs, info)`, `step(action) -> (obs,
-  reward, terminated, truncated, info)`.
-- Явные `observation_space` и `action_space`; проверка, что агент не выходит за них.
-- Детерминизм по seed: одинаковый seed и одинаковые действия дают одинаковую
-  траекторию (или явно описано, что именно стохастично).
-- Reward-функция описана формулой и масштабом; каждая компонента объяснена.
-- Среда не подглядывает в тестовые эпизоды и не меняет правила между train/eval.
-- Если среда синтетическая: генератор детерминирован, параметры известны, примеры
-  и распределения визуализированы. Если реальные данные — автоскачивание и лицензия.
-
-### 4.2. Агент
-
-Нужно реализовать хотя бы один алгоритм обучения в коде проекта:
-
-- табличный Q-learning / SARSA для маленького дискретного состояния;
-- DQN с replay buffer и target network;
-- REINFORCE / A2C / PPO;
-- другой обоснованный алгоритм.
-
-Требования:
-
-- код обучения виден и объясним: как считается loss, откуда берётся градиент,
-  как выбирается действие, как работает exploration;
-- `stable-baselines3` или аналог можно использовать как baseline/обёртку, но
-  главный вклад не должен быть одним вызовом библиотеки; нужно показать понимание
-  алгоритма и, желательно, собственную реализацию ядра;
-- гиперпараметры в конфиге; seed фиксируется; логируются reward, loss, эпизоды;
-- агент сохраняется и загружается; инференс не использует exploration.
-
-### 4.3. Baseline
-
-Обязательны:
-
-- случайная политика;
-- фиксированная/эвристическая политика (например, всегда максимальная ёмкость или
-  жадное правило по очереди);
-- обучаемый агент;
-- если возможен oracle/верхняя граница — показать, но не выдавать за практический
-  baseline.
-
-Baseline считаются на тех же eval-эпизодах и seed, что и агент. Если эвристика
-лучше агента, это результат: объясните, чего агенту не хватает.
-
-### 4.4. Обучение
-
-- Разделить train/eval: eval-эпизоды не используются для выбора гиперпараметров.
-- Exploration schedule, replay buffer, target network, GAE, нормализация — по
-  выбранному алгоритму; всё вынести в конфиг.
-- Логировать: return, длину эпизода, loss, entropy, долю исследовательских действий,
-  компоненты reward.
-- Минимум 3 seed (рекомендуется 5); для каждого — отдельная кривая.
-- Обучающий и eval-режимы различаются; eval без шума/исследования.
-
-### 4.5. Оценка
-
-- Отдельные eval-seed и достаточное число эпизодов (например, 100 на seed).
-- Средний return и 95% CI; для бизнес-метрик — SLA/стоимость/переключения.
-- Кривые обучения: return vs шаги/эпизоды, с разбросом по seed.
-- Sample efficiency: сколько шагов нужно до заданного уровня.
-- Stability: разброс между seed, катастрофические падения.
-- Stress test: всплеск нагрузки/сдвиг распределения; показать деградацию и поведение.
-- Reward decomposition: из чего складывается выигрыш; нет ли reward hacking.
-- Политика: карта «состояние → действие», траектория, кадры/GIF для визуальных сред.
-
-### 4.6. Гипотезы и ablation
-
-Минимум одна гипотеза и один ablation:
-
-- reward shaping: что меняется, если убрать/добавить компоненту;
-- состояние: что меняется без ключевого признака;
-- действие: дискретное vs непрерывное, частота переключений;
-- алгоритм: DQN vs PPO / tabular vs neural;
-- exploration: epsilon/entropy;
-- горизонт/дисконт: как меняется политика.
-
-Результат ablation — таблица с CI, а не один запуск.
-
-### 4.7. Анализ неудач
-
-Обязательно описать:
-
-- reward hacking: агент находит обходной путь, а метрика задачи не улучшается;
-- нестабильность: seed, на которых обучение расходится;
-- переобучение на распределение: stress test;
-- ошибки среды: неверный переход, утечка будущего, слишком простой reward;
-- ограничения: что среда не моделирует, где политика не переносится.
-
-## 5. Обязательные артефакты
-
-| Артефакт | Где | Что внутри |
-|---|---|---|
-| Репозиторий | GitHub | среда, агент, обучение, eval, тесты, Docker |
-| Среда | `src/<pkg>/env/` | Gymnasium API, reward, seed |
-| Агент | `src/<pkg>/agents/` | алгоритм, конфиг, checkpoint |
-| Обучение | `src/<pkg>/train.py` | цикл, логи, seed |
-| Оценка | `src/<pkg>/evaluate.py` | eval-эпизоды, метрики, CI |
-| EDA/среда | `report/eda.html` | параметры, распределения, примеры |
-| Модель | `outputs/<run>/agent.pt` | веса/политика |
-| Метрики | `outputs/<run>/metrics.json` | return, SLA, cost, CI |
-| Rollout | `outputs/<run>/rollout.gif` | поведение агента |
-| Отчёт | `report/index.html` | самодостаточный HTML |
-| Тесты | `tests/` | среда, агент, интеграция |
-| README | корень | быстрый старт, результаты, ограничения |
-
-## 6. Требования
-
-### 6.1. Функциональные
-
-- `docker compose build` и одна команда запускают обучение, оценку и отчёт.
-- Есть smoke-конфиг: маленькая среда/короткое обучение, один seed, быстрый отчёт.
-- Есть полный конфиг с фиксированным seed и eval-протоколом.
-- Инференс загружает политику и проходит один эпизод без exploration.
-- Среда и агент разделены: можно заменить агент, не меняя среду, и наоборот.
-
-### 6.2. Инженерные
-
-- Docker: зависимости и код; если есть данные — автоскачивание и предобработка на
-  сборке; если данных нет — детерминированный генератор среды.
-- Зависимости зафиксированы; версия Python зафиксирована.
-- Типизация: публичные функции, `mypy`, размерности тензоров.
-- Конфиг: один источник; CLI > файл > дефолты; без гиперпараметров в env.
-- Логирование: логгер, а не `print`; отдельные метрики по эпизодам.
-- Тесты: контракт среды, детерминизм, границы reward, формы агента, интеграция.
-- Нет Jupyter как финального артефакта.
-
-### 6.3. Отчёт
-
-Отчёт должен содержать:
-
-1. постановку задачи и MDP;
-2. описание среды, reward, параметров, seed;
-3. архитектуру агента и алгоритм;
-4. baseline и eval-протокол;
-5. кривые обучения с CI;
-6. таблицу метрик: return, SLA/cost/переключения;
-7. ablation и stress test;
-8. визуализацию политики/траекторий;
-9. reward hacking и неудачи;
-10. ограничения, команды воспроизведения, железо, версии, время.
-
-### 6.4. Тесты
-
-Минимум:
-
-- `test_env.py`: `reset`/`step`, пространства, типы, границы reward, terminated/
-  truncated, детерминизм по seed;
-- `test_agent.py`: выбор действия в пространстве, форма логитов/значений, loss
-  конечен, градиенты текут;
-- `test_eval.py`: eval без exploration, число эпизодов, агрегация метрик;
-- `test_integration.py`: 1 эпизод/1 обновление + eval + отчёт на маленьком конфиге.
-
-## 7. Формальные критерии приёмки
-
-`Б` — без этого не принимается; `П` — для полного балла; `Р` — рекомендация.
-
-| ID | Критерий | Уровень | Доказательство |
-|---|---|---|---|
-| RL1 | Настоящая последовательная задача RL, не supervised | Б | MDP в README |
-| RL2 | Среда с явным API, seed и reward | Б | код + тесты |
-| RL3 | Агент реализован/понят, а не только вызов библиотеки | Б | код + объяснение |
-| RL4 | Baseline: random, heuristic, обучаемый агент | Б | таблица |
-| RL5 | Eval на отдельных эпизодах, без exploration | Б | `evaluate.py` |
-| RL6 | Reward описан и обоснован; компоненты объяснены | Б | README + отчёт |
-| RL7 | ≥3 seed, mean ± CI, кривые обучения | Б | `metrics.json` |
-| RL8 | Визуализация политики/траекторий/rollout | Б | `report/figures` |
-| RL9 | Ablation и stress test | Б | отчёт |
-| RL10 | Анализ reward hacking и неудач | Б | отчёт |
-| RL11 | Тема согласована, новизна относительно сданных работ | Б | заявка/чат |
-| RL12 | Docker, запуск одной командой | Б | демо |
-| RL13 | EDA/HTML-отчёт из контейнера | Б | `report/*.html` |
-| RL14 | Типизация, `mypy`, размерности | Б | `mypy` + код |
-| RL15 | Unit + integration тесты | Б | `pytest` |
-| RL16 | Конфиг, seed, версии, README | Б | файлы |
-| RL17 | Объяснение алгоритма и MDP на показе | Б | устно |
-| RL18 | Smoke-режим | П | `configs/smoke.yaml` |
-| RL19 | Полный запуск укладывается в разумное время CPU | Р | README |
-
-## 8. Требования, появившиеся по ходу семестра
-
-| Требование | Откуда | Как закрыть |
-|---|---|---|
-| Отчёт и EDA внутри контейнера | `пмо_2`, §2 | `report/*.html` |
-| Автоскачивание данных или детерминированный генератор | `пмо_3`, §1 | Dockerfile/скрипт/seed |
-| Конфиг без env | `пмо_3`, §1 | типизированный конфиг |
-| Несколько seed и CI | `пмо_2`, §3; `пмо_5`, §4 | 3–5 запусков |
-| Типизация и размерности | `пмо_2`, §4; `пмо_4`, §2 | `mypy`, комментарии |
-| Интеграционный тест | `пмо_5`, §3 | `test_integration.py` |
-| Визуализация промежуточных состояний | `пмо_1`, §1 | rollout, policy map |
-| Без Jupyter как финального продукта | `пмо_2`, §2 | код + HTML |
-| Не подавать target/будущее на вход | `пмо_4`, §4 | проверка состояния |
-| DI для конфига/логгера | `пмо_3`, §3–5 | код-ревью |
-
-## 9. Антипаттерны
-
-- Supervised-классификация с reward = «угадал/не угадал», выданная за RL.
-- Среда без состояния/перехода; один шаг; действие не влияет на будущее.
-- Только вызов `stable-baselines3` без понимания алгоритма и без собственного вклада.
-- Нет baseline; сравнение только «агент vs ничего».
-- Один seed; лучшая кривая; нет CI.
-- Eval на train-эпизодах; exploration на eval.
-- Reward hacking не замечен; метрика задачи не проверена.
-- Нет stress test и анализа неудач.
-- Точный повтор CartPole/готовой среды без модификации.
-- Ноутбук вместо пайплайна; ручное скачивание; абсолютные пути; нет типизации.
-
-## 10. План и показ
-
-1. Неделя 1: заявка на тему, MDP, среда, random/heuristic baseline.
-2. Неделя 2: агент, первое обучение, кривые, eval-протокол.
-3. Неделя 3: seeds, ablation, stress test, визуализация.
-4. Неделя 4: отчёт, тесты, Docker с чистого клона, показ.
-
-На показе: GitHub, smoke-запуск, rollout, кривые с CI, таблица baseline, объяснение
-reward и алгоритма, пример reward hacking/неудачи.
-
-## 11. Структура репозитория
-
-См. общую структуру в [`../README.md`](../README.md). Для этой лабораторной
-рекомендуется добавить:
-
-```text
-configs/default.yaml
-configs/smoke.yaml
-src/<pkg>/env/            # среда, reward, seed, spaces
-src/<pkg>/agents/         # алгоритм, policy/value, update
-src/<pkg>/train.py
-src/<pkg>/evaluate.py
-src/<pkg>/viz/            # rollout, кривые, policy map
-tests/test_env.py
-tests/test_agent.py
-tests/test_integration.py
+# Lab 3 — RL elevator dispatcher
+
+Group elevator control as a real sequential decision problem: passengers arrive on a
+synthetic daily profile, a dispatcher assigns each waiting passenger to one of the cars,
+and the cost is the integral of the queue plus abandon and stop penalties.
+
+The project contains a Gymnasium environment with a seeded event-driven simulator, two
+hand-written learning agents (Double DQN and tabular Q-learning), five non-learned
+baselines, a seed grid with confidence intervals, ablations, stress tests, a self-contained
+HTML report, and a playable browser demo.
+
+The assignment text is in [`TASK.md`](TASK.md); the agreed topic is in
+[`PROPOSAL.md`](PROPOSAL.md).
+
+## Quick start
+
+```bash
+uv sync --all-groups
+uv run python -m elevrl.cli smoke --config configs/smoke.yaml   # seconds
+uv run python -m elevrl.cli eda --config configs/default.yaml
+uv run python -m elevrl.cli experiments --config configs/default.yaml
+uv run python -m elevrl.cli report --config configs/default.yaml
 ```
 
-## 12. Definition of Done
+Docker:
 
-- [ ] Тема согласована; novelty statement есть; повтор исключён.
-- [ ] MDP и reward описаны; среда проходит контрактные тесты.
-- [ ] Есть random, heuristic и обучаемый baseline.
-- [ ] Eval на отдельных эпизодах, без exploration.
-- [ ] ≥3 seed, mean ± CI, кривые обучения.
-- [ ] Есть ablation и stress test.
-- [ ] Есть rollout/визуализация политики.
-- [ ] Reward hacking и неудачи описаны.
-- [ ] `docker compose build` и smoke-запуск проходят с чистого клона.
-- [ ] `report/index.html` и `metrics.json` создаются в контейнере.
-- [ ] `mypy` и `pytest` проходят.
-- [ ] На показе объясняются MDP, reward и алгоритм.
+```bash
+docker compose build
+docker compose up smoke      # tiny end-to-end run, writes report_smoke/
+docker compose up app        # full grid, writes report/
+docker compose up demo       # playable page on http://localhost:8000
+```
 
-## 13. Вопросы к преподавателю
+`docker compose up demo` trains a small demo agent on first start (about a minute on CPU),
+then serves the page. The page is self-contained: canvas, vanilla JS and Python's
+`http.server`; no CDN and no frontend build.
 
-1. Где ведётся реестр тем, чтобы не повторять уже сданные?
-2. Достаточно ли синтетической среды или нужны реальные данные?
-3. Можно ли использовать `stable-baselines3` как основу, если ядро понято?
-4. Сколько seed и эпизодов считается достаточным для eval?
-5. Обязателен ли stress test или достаточно одного распределения?
-6. Нужен ли GPU или CPU-обучение обязательно?
-7. Можно ли взять стандартную среду, если я меняю reward и состояние?
+## MDP
 
-## 14. Источники
+| element | definition |
+|---|---|
+| state | per car: floor, direction, load, claimed stops, assigned passengers, distance to the target; per floor: up/down queues and max wait; aggregates: time of day, waiting, abandoned, phase of the demand profile |
+| action | index of the car that serves the longest-waiting unassigned passenger |
+| transition | event-driven time: arrival, car movement, door opening/closing, boarding, alighting, patience timeout |
+| reward | `r = −(∫ waiting dt)/W0 − c_abandon·N_abandoned − c_stop·N_stops − c_pickup·ETA_pickup/W0` |
+| episode | one synthetic day plus a drain window |
+| stochasticity | arrivals, destinations and patience; all driven by one `numpy.random.Generator` |
 
-- `пмо_1.md`, §1, §7 — RL как парадигма, actor-critic как MTL, визуализация.
-- `пмо_2.md`, §4, §6 — RL — отдельная лабораторная, не продолжение fusion.
-- `пмо_3.md`, §9 — темы лабораторных, малые данные, CPU.
-- `пмо_5.md`, §3, §5 — интеграционные тесты, визуализация, сервис.
-- Сообщение с темами — запрет точного повтора уже сделанной RL-задачи.
+`W0` (`reward.wait_scale`) turns passenger-seconds into reward units. The first three terms
+are the service cost and define the reported return; the pickup term is a documented
+shaping signal that gives the learner an immediate preference for cars that can arrive
+sooner. Its contribution is measured by the `no_pickup_shaping` ablation, and every
+metric is computed from the service cost only.
+
+The wait action is implemented (`sim.allow_wait`) but disabled in the main MDP. With it
+enabled, both learners discover that deferring a decision produces a small immediate cost
+and starve the queue; the `with_wait_action` ablation keeps that failure visible.
+
+## Environment
+
+- Gymnasium API: `reset(seed=...) -> (obs, info)`, `step(action) -> (obs, reward, terminated, truncated, info)`.
+- Explicit `Box` observation and `Discrete` action space.
+- Determinism: same seed and same actions give the same trajectory (tested).
+- Invariants: cars stay inside the building, capacity is never exceeded, passengers are
+  conserved, alighting happens only at the destination.
+- Seedable demand generator: piecewise-constant Poisson thinning with up, down, mixed and
+  two-way flow patterns. No data download.
+- News: `info["reward_parts"]` carries each reward component separately.
+
+The car model is deliberately simple: constant travel time per floor, fixed door dwell,
+SCAN order over claimed stops. No acceleration, energy or door-width model.
+
+## Agents
+
+- **Double DQN** (`src/elevrl/agents/dqn.py`): MLP over the flat observation, replay buffer,
+  target network, double-Q target, Huber loss, Adam, epsilon schedule. Own core, no
+  stable-baselines3.
+- **Tabular Q-learning** (`src/elevrl/agents/tabular.py`): a table keyed by per-action
+  features (distance rank of the car, direction match, load, queue context). Transitions
+  are folded into n-step returns and replayed. The table is shared across cars, which is
+  the only way a few hundred daily episodes are enough.
+
+The tabular agent is also the "tabular vs neural" ablation. On this task the neural agent
+wins: the table loses absolute travel time and the interaction between load and route.
+
+## Baselines
+
+- random: uniform over cars;
+- round-robin: cars in rotation;
+- nearest car: smallest floor distance, capacity-aware;
+- collective control: prefer a car already heading towards the passenger, then idle, then
+  nearest by full stop-list ETA;
+- oracle: full stop-list ETA dispatcher. It is a strong heuristic upper bound, not the
+  true optimum.
+
+All baselines are evaluated on the same eval seeds and episodes as the agents.
+
+## Protocol
+
+- Training and evaluation are separate: train seeds `1_000_000 + seed*1000 + episode`,
+  eval seeds `2_000_000 + seed*1000 + episode`.
+- Evaluation is greedy: `argmax` only, no epsilon and no random tie-breaking.
+- Five training seeds, six eval episodes per eval seed, mean and 95% t-interval.
+- Learning curves use periodic greedy evaluation on a fixed validation episode.
+- Full run: `experiments` command; the smoke config exercises the same pipeline in seconds.
+
+## Results
+
+<!-- RESULTS -->
+
+## Ablations
+
+| variant | what changes |
+|---|---|
+| with_wait_action | adds the "wait" action to the DQN |
+| no_direction_state | zeros car/passenger direction in the observation |
+| no_abandon_penalty | sets `c_abandon = 0` |
+| high_stop_penalty | sets `c_stop = 0.5` (25x) |
+| no_pickup_shaping | sets `c_pickup = 0` |
+| tabular vs DQN | algorithm comparison in the main table |
+
+Each ablation runs on three seeds; the report shows mean and 95% CI.
+
+## Stress tests
+
+`morning_peak`, `evening_peak`, `lunch_two_way` change the demand distribution without
+retraining. `car_out` removes a car and retrains the agent, because the network input is
+tied to the fleet size. Results and degradation are in `report/index.html`.
+
+## Reward hacking and failure analysis
+
+- The wait action is the clearest failure: the agent defers assignments, the queue grows
+  and the abandoned share jumps. It is excluded from the main MDP and kept as an ablation.
+- Removing the abandon penalty makes "served" and "abandoned" indistinguishable to the
+  reward; the abandoned share grows while the waiting cost still looks acceptable.
+- A high stop penalty makes the agent save stops at the expense of waiting and p95.
+- The tabular agent plateaus near round-robin; discretisation loses the absolute ETA and
+  the load/route interaction.
+- The neural policy is tied to the fleet size; a lost car requires retraining.
+
+## Tests and typing
+
+```bash
+uv run mypy
+uv run pytest
+```
+
+The suite covers the environment contract, determinism, invariants, reward bounds, policy
+action bounds, agent updates/gradients/checkpoints, evaluation aggregation and CIs, and an
+integration run that trains, evaluates, writes both HTML reports and exercises the demo
+HTTP API.
+
+## Layout
+
+```text
+configs/            default, smoke, demo
+src/elevrl/
+  env/              Gymnasium environment, passenger/car model
+  agents/           Double DQN, tabular Q-learning
+  policies.py       random, round-robin, nearest, collective, oracle
+  scenarios.py      stress scenarios
+  train.py          one agent, one seed
+  evaluate.py       eval episodes, aggregation, CIs
+  experiments.py    the seed/ablation/stress grid
+  viz/              curves, policy map, rollout GIF
+  report/           eda.html and index.html
+  demo/             canvas page and stdlib server
+tests/              unit and integration tests
+```
+
+## Novelty
+
+Not FrozenLake, Connect-4, Blackjack or bike-fleet REINFORCE. The simulator, state,
+action, reward and baselines are built for this lab; the environment is not a standard
+Gymnasium task, and the autoscaling example from the assignment is not repeated.
+
+## Limitations
+
+- Synthetic demand: no real building traces, no passenger route choice, no stairs.
+- Linear travel time, no acceleration, energy, door width or maintenance model.
+- A single passenger is assigned to one car; no reassignment.
+- The full CPU grid takes tens of minutes; the smoke config and the demo are fast.
+- The oracle is a strong ETA heuristic, not an optimal controller.
