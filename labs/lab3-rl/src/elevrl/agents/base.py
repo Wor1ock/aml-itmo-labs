@@ -11,6 +11,9 @@ from ..env import ElevatorEnv
 class Agent(Protocol):
     """Minimal contract: encode a state, act on it, learn from one transition."""
 
+    @property
+    def epsilon(self) -> float: ...
+
     def encode(self, env: ElevatorEnv) -> Any: ...
 
     def act(self, state: Any, explore: bool) -> int: ...

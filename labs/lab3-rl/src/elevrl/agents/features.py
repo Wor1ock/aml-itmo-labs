@@ -1,14 +1,15 @@
-"""Discretisation used by the tabular agent and its ablations."""
+"""Discretisation used by the tabular agent.
+
+The table is keyed by *per-action* features rather than by the whole building
+state. All cars share one table, so "closest car, heading the same way, empty"
+has a single learned value regardless of which physical car it is. This is the
+inductive bias that makes a handful of daily episodes enough to learn a
+dispatch rule.
+"""
 
 from __future__ import annotations
 
-from .env import ElevatorEnv
-
-
-def _distance_bucket(distance: int) -> int:
-    if distance == 0:
-        return 0
-    return 1 if distance <= 2 else 2
+from ..env import ElevatorEnv
 
 
 def _wait_bucket(wait: float) -> int:
@@ -23,27 +24,26 @@ def _queue_bucket(count: int) -> int:
     return 1 if count <= 3 else 2
 
 
-def tabular_state(env: ElevatorEnv, use_direction: bool = True) -> tuple[int, ...]:
-    """Compact context: per-car distance/direction plus queue and load buckets."""
+def action_keys(env: ElevatorEnv, use_direction: bool = True) -> tuple[tuple[int, ...], ...]:
+    """One feature tuple per action: per-car rank/direction/load plus context."""
     target = env.decision
     if target is None:
-        raise ValueError("tabular_state needs a pending decision")
-    key: list[int] = []
-    onboard = 0
-    for car in env.cars:
-        key.append(_distance_bucket(abs(car.floor - target.origin)))
-        if use_direction:
-            key.append(1 if car.direction == target.direction else 0)
-        onboard += car.load
+        raise ValueError("action_keys needs a pending decision")
+    distances = [abs(car.floor - target.origin) for car in env.cars]
     up, down = env.queue_counts(target.origin)
     queue = up if target.direction > 0 else down
-    key.extend(
-        [
-            1 if target.direction > 0 else 0,
-            1 if onboard else 0,
-            _wait_bucket(target.wait(env.now)),
-            _queue_bucket(queue),
-            max(0, min(3, env.phase_code())),
-        ]
+    context = (
+        1 if target.direction > 0 else 0,
+        _wait_bucket(target.wait(env.now)),
+        _queue_bucket(queue),
+        max(0, min(3, env.phase_code())),
     )
-    return tuple(key)
+    keys: list[tuple[int, ...]] = []
+    for index, car in enumerate(env.cars):
+        rank = 1 + sum(1 for distance in distances if distance < distances[index])
+        direction = 1 if car.direction == target.direction else 0
+        load = 1 if car.load else 0
+        keys.append((rank, direction if use_direction else 0, load, *context))
+    if env.allow_wait:
+        keys.append((0, 0, 0, *context))
+    return tuple(keys)

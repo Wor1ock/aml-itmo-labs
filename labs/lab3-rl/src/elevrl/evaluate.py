@@ -90,18 +90,19 @@ def aggregate(values: list[float]) -> dict[str, float]:
 def run_episode(env: ElevatorEnv, act: Callable[[ElevatorEnv], int], seed: int) -> dict[str, float]:
     """One full episode; ``act`` must be greedy (no exploration)."""
     env.reset(seed=seed)
-    total = 0.0
     steps = 0
+    shaped = 0.0
     while True:
         if env.decision is None:
             break
         _, reward, terminated, truncated, _ = env.step(act(env))
-        total += reward
+        shaped += reward
         steps += 1
         if terminated or truncated:
             break
     metrics = env.metrics()
-    metrics["return"] = total
+    metrics["return"] = env.reward_total()
+    metrics["shaped_return"] = shaped
     metrics["steps"] = float(steps)
     return metrics
 
