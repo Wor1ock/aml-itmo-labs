@@ -59,8 +59,11 @@ def _style() -> None:
 
 
 def embed(path: Path) -> str:
+    mime = {".gif": "image/gif", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}.get(
+        path.suffix.lower(), "image/png"
+    )
     data = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f"data:image/png;base64,{data}"
+    return f"data:{mime};base64,{data}"
 
 
 def _save(fig: Figure, path: Path) -> Path:
