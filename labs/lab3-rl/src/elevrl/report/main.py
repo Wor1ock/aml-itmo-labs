@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +120,7 @@ def _artifact_figures(cfg: Config, summary: dict[str, Any], figures: Path) -> li
         seed=0,
     )
     gif = render_gif(cfg, frames, figures / "rollout.gif", max_frames=120)
+    shutil.copyfile(gif, checkpoint.parent / "rollout.gif")
     blocks.extend(
         [
             figure(policy_map, "Карта политики: как часто агент выбирает ближайшую машину."),
