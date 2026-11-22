@@ -39,8 +39,8 @@ ABLATIONS: dict[str, dict[str, Any]] = {
     },
     "high_stop_penalty": {"agent": "tabular", "episodes": 150, "reward": {"stop_penalty": 0.5}},
     "no_pickup_shaping": {
-        "agent": "tabular",
-        "episodes": 150,
+        "agent": "dqn",
+        "episodes": 100,
         "reward": {"pickup_penalty": 0.0},
     },
 }
@@ -196,6 +196,9 @@ def run_experiments(cfg: Config, force: bool = False) -> dict[str, Any]:
     for name in cfg.experiments.ablations:
         spec = ABLATIONS[name]
         ablated = _apply_ablation(cfg, name)
+        # Score every ablation with the original service cost. Training may use
+        # a modified reward, but the reported return must stay comparable.
+        score_cfg = dataclasses.replace(ablated, reward=cfg.reward)
         runs = []
         for seed in cfg.experiments.ablation_seeds:
             run_dir = runs_dir / f"abl_{name}_s{seed}"
@@ -216,8 +219,33 @@ def run_experiments(cfg: Config, force: bool = False) -> dict[str, Any]:
                     }
                 )
                 continue
-            logger.info("ablation %s seed=%d", name, seed)
             kind = str(spec["agent"])
+            checkpoint = run_dir / "agent.pt"
+            if checkpoint.exists() and (run_dir / "history.json").exists() and not force:
+                evaluation = _evaluate_checkpoint(
+                    score_cfg,
+                    kind,
+                    seed,
+                    checkpoint,
+                    f"abl_{name}",
+                    cfg.eval.ablation_episodes,
+                )
+                history = read_json(run_dir / "history.json")
+                evals = read_json(run_dir / "eval_curve.json")
+                meta = read_json(run_dir / "run_meta.json")
+                write_json(metrics_path, evaluation)
+                runs.append(
+                    {
+                        "seed": seed,
+                        "metrics": evaluation["metrics"],
+                        "per_seed": evaluation["per_seed"],
+                        "history": history,
+                        "eval_curve": evals,
+                        "wall_seconds": meta.get("wall_seconds", 0.0),
+                    }
+                )
+                continue
+            logger.info("ablation %s seed=%d", name, seed)
             result = train_agent(
                 ablated,
                 kind,
@@ -227,7 +255,7 @@ def run_experiments(cfg: Config, force: bool = False) -> dict[str, Any]:
                 tag=f"abl_{name}",
             )
             evaluation = _evaluate_checkpoint(
-                ablated,
+                score_cfg,
                 kind,
                 seed,
                 Path(result["checkpoint"]),
