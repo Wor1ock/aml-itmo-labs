@@ -124,13 +124,14 @@ seeds.
 
 What the numbers say:
 
-- the DQN beats random, round-robin and nearest, and is statistically on par with
-  collective control; the ETA oracle remains the upper bound;
-- the tabular agent is worse than random: the factored table cannot represent absolute
+- the DQN has a better mean than random, round-robin and nearest, but the nearest
+  interval overlaps; it is statistically on par with collective control, and the ETA
+  oracle remains the upper bound;
+- the tabular agent does not beat random: the factored table cannot represent absolute
   travel time and the load/route interaction. This is the main negative result of the
   algorithm ablation;
-- the pickup shaping does not help: the no-shaping DQN is better, so the main result does
-  not rely on the shaping term;
+- the pickup shaping has no measured benefit: the no-shaping DQN is not worse, so the main
+  result does not rely on the shaping term;
 - removing the abandon penalty or raising the stop penalty does not produce a measurable
   shortcut on this horizon; the clear reward-hacking case is the wait action;
 - the no-direction observation is statistically indistinguishable from the full one.
