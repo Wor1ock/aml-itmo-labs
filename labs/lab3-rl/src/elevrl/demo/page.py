@@ -29,7 +29,7 @@ PAGE = """<!doctype html>
   main { display:grid; grid-template-columns:minmax(0,1fr) 330px; gap:18px; padding:18px 22px 28px; max-width:1350px; margin:0 auto; }
   .stage { position:relative; background:#fbfbfd; border-radius:12px; overflow:hidden; border:1px solid #d8dce6; }
   canvas { display:block; width:100%; height:auto; }
-  .banner { position:absolute; left:14px; top:12px; background:rgba(18,24,38,0.86); color:#fff;
+  .banner { position:absolute; left:14px; bottom:12px; background:rgba(18,24,38,0.86); color:#fff;
             padding:6px 12px; border-radius:8px; font-size:12.5px; letter-spacing:0.2px; }
   .banner.good { background:rgba(35,120,80,0.92); }
   .banner.bad { background:rgba(150,45,60,0.92); }
@@ -120,7 +120,7 @@ let session = null, decisionTime = 0;
 
 function yFloor(floor) { return padTop + (META.floors - floor) * floorH + floorH / 2; }
 function fmtClock(t) {
-  const minutes = 7 * 60 + (t / META.day_seconds) * 8 * 60;
+  const minutes = 8 * 60 + t / 60;
   const hh = Math.floor(minutes / 60), mm = Math.floor(minutes % 60);
   return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
 }
@@ -370,6 +370,8 @@ function setMode(next) {
   if (next === mode && (next === 'watch' ? frames.length : session)) return;
   document.getElementById('tab-watch').classList.toggle('active', next === 'watch');
   document.getElementById('tab-play').classList.toggle('active', next === 'play');
+  document.getElementById('pause').disabled = next !== 'watch';
+  document.getElementById('speed').disabled = next !== 'watch';
   if (next === 'watch') { playing = false; startWatch(); }
   else { playing = false; startPlay(); }
 }
