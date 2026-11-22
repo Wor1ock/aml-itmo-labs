@@ -250,6 +250,7 @@ Checks run in this repository:
   `outputs_smoke/summary.json`, `report_smoke/index.html` and `report_smoke/eda.html`;
 - `docker compose run --rm smoke` — exits 0 and writes the same artefacts from inside the
   container;
+- `docker compose run --rm test` — mypy clean, 34 tests passed inside the image;
 - `docker compose up -d demo` — `/api/health` returns 200, the page contains the canvas,
   and `/api/rollout?policy=agent` returns the recorded frames;
 - full grid — 29 minutes on CPU, 5 training seeds, 6 eval episodes per eval seed.
