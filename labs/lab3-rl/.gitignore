@@ -1,7 +1,10 @@
 # artefacts (anchored to the lab directory)
 /outputs/
 /outputs_smoke/
+/outputs_demo/
 /report/*.html
+/report_smoke/
+/report_demo/
 /report/figures/
 /logs/
 

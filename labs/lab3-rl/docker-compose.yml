@@ -1,0 +1,45 @@
+x-service: &service
+  build: .
+  image: elevrl:latest
+  volumes:
+    - ./outputs:/app/outputs
+    - ./report:/app/report
+    - ./outputs_smoke:/app/outputs_smoke
+    - ./report_smoke:/app/report_smoke
+    - ./outputs_demo:/app/outputs_demo
+    - ./report_demo:/app/report_demo
+
+services:
+  app:
+    <<: *service
+    command: ["python", "-m", "elevrl.cli", "all", "--config", "configs/default.yaml"]
+
+  smoke:
+    <<: *service
+    command: ["python", "-m", "elevrl.cli", "smoke", "--config", "configs/smoke.yaml"]
+
+  eda:
+    <<: *service
+    command: ["python", "-m", "elevrl.cli", "eda", "--config", "configs/default.yaml"]
+
+  train:
+    <<: *service
+    command: ["python", "-m", "elevrl.cli", "train", "--agent", "dqn", "--seed", "0"]
+
+  experiments:
+    <<: *service
+    command: ["python", "-m", "elevrl.cli", "experiments", "--config", "configs/default.yaml"]
+
+  report:
+    <<: *service
+    command: ["python", "-m", "elevrl.cli", "report", "--config", "configs/default.yaml"]
+
+  test:
+    <<: *service
+    command: ["sh", "-c", "mypy && pytest"]
+
+  demo:
+    <<: *service
+    command: ["python", "-m", "elevrl.cli", "demo", "--config", "configs/demo.yaml"]
+    ports:
+      - "8000:8000"
