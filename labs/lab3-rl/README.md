@@ -9,8 +9,7 @@ hand-written learning agents (Double DQN and tabular Q-learning), five non-learn
 baselines, a seed grid with confidence intervals, ablations, stress tests, a self-contained
 HTML report, and a playable browser demo.
 
-The assignment text is in [`TASK.md`](TASK.md); the agreed topic is in
-[`PROPOSAL.md`](PROPOSAL.md).
+The assignment text is in [`TASK.md`](TASK.md).
 
 ## Quick start
 
@@ -194,7 +193,9 @@ was trained on and not to the reverse flow.
 
 Each ablation runs on three seeds; the report shows mean and 95% CI. Reward-changing
 ablations are always scored with the original service cost, otherwise their returns would
-not be comparable.
+not be comparable. `no_abandon_penalty` and `high_stop_penalty` are trained on the tabular
+agent; the other three on the Double DQN. The ablation budget is reduced (80-150 episodes),
+so these are qualitative checks, not precise measurements of each term's contribution.
 
 ## Demo
 
@@ -221,9 +222,11 @@ tied to the fleet size. Results and degradation are in `report/index.html`.
 
 - The wait action is the clearest failure: the agent defers assignments, the queue grows
   and the abandoned share jumps. It is excluded from the main MDP and kept as an ablation.
-- Removing the abandon penalty makes "served" and "abandoned" indistinguishable to the
-  reward; the abandoned share grows while the waiting cost still looks acceptable.
-- A high stop penalty makes the agent save stops at the expense of waiting and p95.
+- Removing the abandon penalty did not increase the abandoned share at this horizon:
+  the agent found no such shortcut. The design is still unsafe, because the reward stops
+  distinguishing "served" from "abandoned" even when the effect is not measurable.
+- A high stop penalty did not worsen waiting or p95: the difference from the tabular
+  baseline is within spread, so saving stops did not turn into a metric shortcut.
 - The tabular agent plateaus near round-robin; discretisation loses the absolute ETA and
   the load/route interaction.
 - The neural policy is tied to the fleet size; a lost car requires retraining.
