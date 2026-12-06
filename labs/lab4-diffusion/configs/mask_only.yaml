@@ -1,0 +1,8 @@
+extends: default.yaml
+run_name: mask_only
+
+model:
+  cond_mode: mask
+
+training:
+  seeds: [0, 1]

@@ -1,0 +1,77 @@
+# Full experiment: AudioMNIST, speaker-held-out split, 3 seeds.
+# Paths are resolved relative to the repository root.
+seed: 0
+device: auto
+run_name: default
+
+data:
+  dataset: gilkeyio/AudioMNIST
+  cache_dir: cache
+  cache_tag: mel64_101
+  sample_rate: 16000
+  duration: 1.0
+  n_fft: 400
+  hop_length: 160
+  n_mels: 64
+  f_min: 20.0
+  f_max: 8000.0
+  clip: 3.0
+  train_speakers: 48
+  val_speakers: 6
+  test_speakers: 6
+  max_train: null
+  max_val: null
+  max_test: null
+
+model:
+  cond_mode: full          # full | mask | none
+  base_channels: 32
+  channel_mults: [1, 2, 4]
+  num_res_blocks: 2
+  time_dim: 128
+  dropout: 0.0
+
+diffusion:
+  T: 1000
+  schedule: linear        # linear | cosine
+  beta_start: 0.0001
+  beta_end: 0.02
+
+training:
+  epochs: 50
+  batch_size: 64
+  lr: 0.0002
+  weight_decay: 0.0
+  grad_clip: 1.0
+  ema_decay: 0.999
+  patience: 8
+  num_workers: 0
+  seeds: [0, 1, 2]
+  val_samples: 512
+  log_every: 50
+
+mask:
+  train_types: [time, frequency, rectangle, multi_rectangle]
+  train_area: [0.1, 0.4]
+  eval_types: [time, frequency, rectangle]
+  eval_areas: [0.1, 0.25, 0.4]
+  eval_seeds: [0, 1, 2]
+
+sampling:
+  ddpm_steps: 1000
+  ddim_steps: [10, 20, 50, 100, 250]
+  eval_images: 512
+  batch_size: 128
+  x0_clip: 3.0
+  trajectory_frames: 8
+
+evaluate:
+  classifier_epochs: 8
+  classifier_batch_size: 256
+  classifier_lr: 0.001
+  feature_fid: false
+
+report:
+  output: report/index.html
+  title: "Diffusion inpainting of log-mel spectrograms"
+  language: ru

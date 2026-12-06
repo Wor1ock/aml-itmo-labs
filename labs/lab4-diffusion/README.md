@@ -1,395 +1,208 @@
-# ЛР 4. Генеративные модели: диффузия
+# Lab 4 — diffusion inpainting of log-mel spectrograms
 
-> Рабочая версия ТЗ. Общие требования и матрица применимости — в
-> [`../README.md`](../README.md). Это не официальный документ: окончательное решение
-> за преподавателем.
->
-> Вес: 1.0.
+A from-scratch diffusion model that reconstructs masked regions of log-mel
+spectrograms. The condition is a binary mask plus the known spectrogram cells; the
+model is trained to predict noise on the missing cells and sampled with DDPM and
+DDIM. Quality is measured with PSNR/SSIM on the hole and with a separate classifier
+trained on real data.
 
-## 1. Что нужно сделать
+This is **not** the lecture example: class-conditional DDPM on MNIST/Fashion-MNIST
+images. The modification is audio, mask-conditioned inpainting instead of class
+conditioning, a DDIM sampler, reconstruction metrics, and a speaker-held-out split.
 
-Реализовать генеративную модель на основе диффузии, обучить её на небольшом датасете,
-сгенерировать данные и измерить качество. Работа должна содержать собственную
-реализацию прямого и обратного процесса, а не только вызов готового пайплайна.
+## Data
 
-Тему нужно модифицировать относительно примера с занятия. Пример с занятия —
-условная DDPM на MNIST: 28×28, 1000 шагов, UNet, класс как 4 дополнительных канала,
-оценка через отдельный классификатор. **В точности повторять эту задачу нельзя.**
-Нужна модификация: другой датасет/модальность, другая conditioned-постановка,
-другой сэмплер, другая архитектура или другое применение. Модификация должна быть
-явно сформулирована и обоснована.
+| Item | Value |
+|---|---|
+| Dataset | [AudioMNIST](https://huggingface.co/datasets/gilkeyio/AudioMNIST) |
+| Content | 30,000 recordings of digits 0–9, 60 speakers, 16 kHz |
+| License | MIT |
+| Split | 48 train / 6 validation / 6 test speakers (unseen voices in test) |
+| Representation | log-mel `64 × 101`, 1 s, `n_fft=400`, `hop=160`, `n_mels=64` |
+| Download | automatic via Hugging Face parquet, cached under `cache/` |
 
-Если в анонсе темы звучало слово, похожее на «Stable Diffusion», это не меняет
-требований: тема — диффузионные генеративные модели. Pretrained Stable Diffusion
-можно использовать как ориентир или baseline, но главный результат — собственная
-модель.
+Speaker-disjoint splits prevent voice leakage. The first 1 s is center-cropped or
+zero-padded. The cache stores `float16` mels plus train mean/std; the raw audio is
+not committed.
 
-## 2. Чему должна научить работа
-
-- понимать прямой процесс зашумления и обратный процесс генерации;
-- понимать noise schedule, `alpha`, `alpha_bar`, обучение предсказанию шума;
-- уметь реализовать обучение и сэмплирование, а не только вызвать `diffusers`;
-- понимать conditioning: класс, атрибут, маска, текст, guidance;
-- измерять качество генерации количественно и честно;
-- видеть, где модель ломается, и описывать это.
-
-## 3. Задача и данные
-
-### 3.1. Базовая траектория: conditional inpainting
-
-Рекомендуемый пример: условная диффузия для восстановления изображений по маске
-(inpainting) на небольшом датасете 28×28/32×32:
-
-- данные: Fashion-MNIST, Kuzushiji-MNIST или свой маленький набор;
-- условие: маска известных/неизвестных пикселей; модель генерирует пропущенную часть;
-- архитектура: маленький UNet с time embedding и каналами маски;
-- обучение: предсказание шума, MSE;
-- сэмплирование: DDPM и DDIM, сравнение числа шагов;
-- оценка: PSNR/SSIM на пропущенной области, accuracy классификатора на восстановленных
-  изображениях, визуальная сетка; при желании FID.
-- research question: «сколько шагов DDIM нужно, чтобы не потерять качество относительно
-  DDPM?», «помогает ли маска как канал условия?», «что происходит на границах маски?».
-
-Это отличается от примера с занятия: другое условие (маска, а не класс), другая
-метрика (восстановление, а не только accuracy классификатора), другой сэмплер.
-
-### 3.2. Альтернативы
-
-- Условная генерация по атрибутам/классам на другом датасете (Fashion-MNIST, KMNIST,
-  CIFAR-10 subset, собственные изображения).
-- Генерация mel-спектрограмм/аудио, conditioned on интент или эмоция; оценка через
-  классификатор и/или FID для аудио.
-- Табличная диффузия: генерация синтетических таблиц с сохранением распределений
-  и корреляций; оценка через TSTR/ML-эффективность.
-- Super-resolution: малое изображение → большое, diffusion upsampler.
-- Text-conditioned генерация на маленьком наборе (например, цветы/иконки) с CLIP
-  или простым текстовым энкодером.
-- Аномалии через диффузию: оценка likelihood/ошибки восстановления.
-- Latent diffusion: VAE + diffusion в латентном пространстве; сравнение с пиксельной.
-- Сравнение сэмплеров: DDPM vs DDIM vs Euler/score-based при равном бюджете.
-
-Любая альтернатива должна иметь количественную метрику и ablation, а не только
-«посмотрите на картинки».
-
-### 3.3. Данные
-
-- Небольшой публичный датасет; автоматическое скачивание в контейнере; лицензия.
-- Train/test split; тест не используется для настройки; для малых данных допустим
-  holdout, но без утечек и дубликатов.
-- Нормализация в разумный диапазон; визуализировать примеры до обучения.
-- Если данные синтетические: генератор с известным распределением, визуализация,
-  проверка что модель может восстановить это распределение; иначе оценка бессмысленна.
-- Для аудио: проверять формат через `ffprobe`, конвертация/нарезка на сборке;
-  спектрограммы кэшировать.
-- Для текста/таблиц: токенизация/нормализация фиксируются в конфиге, fit только
-  на train.
-
-## 4. Метод
-
-### 4.1. Прямой процесс
-
-Нужно реализовать и объяснить:
+## Method
 
 ```text
-beta_t: noise schedule, t = 1..T
-alpha_t = 1 - beta_t
-alpha_bar_t = prod_{s=1..t} alpha_s
-
-q(x_t | x_{t-1}) = N(sqrt(alpha_t) * x_{t-1}, beta_t * I)
-q(x_t | x_0)     = N(sqrt(alpha_bar_t) * x_0, (1 - alpha_bar_t) * I)
-x_t = sqrt(alpha_bar_t) * x_0 + sqrt(1 - alpha_bar_t) * eps
+beta_t, alpha_t = 1 - beta_t, alpha_bar_t = prod alpha_s
+q(x_t | x_0) = N(sqrt(alpha_bar_t) x_0, (1 - alpha_bar_t) I)
+L = E || eps - eps_theta(x_t, t, c) ||^2   over missing cells only
+c = [mask, x_0 * mask]
 ```
 
-Требования:
+- Model: 2D UNet, base 32, channel mults 1/2/4, three downsamplings, residual blocks
+  with GroupNorm/SiLU, sinusoidal time embedding and FiLM.
+- Samplers: DDPM-1000 and DDIM with 10, 20, 50, 100, 250 steps.
+- Inpainting: at every reverse step the known region is replaced with
+  `q_sample(x_0, t-1)`; the final known region is exactly the ground truth.
+- Classifier: a small CNN trained on real train spectrograms and frozen; it is
+  evaluated on real test data and on reconstructions. It is never trained on
+  generated data.
 
-- `alpha_bar` монотонно убывает, `x_T` близко к шуму;
-- зашумление строится как марковский процесс, а не как набор независимых `x_t`
-  от `x_0` без связи (если делаете отклонение — сравните с корректным вариантом);
-- параметры schedule (linear/cosine) в конфиге; визуализировать `alpha_bar` и
-  примеры `x_t` для разных `t`;
-- зафиксировать `T` и объяснить выбор.
+The known cells are the condition, not the target. Loss and metrics are computed
+only on `mask = 0`.
 
-### 4.2. Обратный процесс и обучение
+## Quick start
 
-- Модель предсказывает шум `eps_theta(x_t, t)` (или score/`x_0` — обосновать).
-- Loss: MSE между предсказанным и истинным шумом; возможны веса по `t`.
-- Time embedding: sinusoidal/learned; передаётся в UNet.
-- Архитектура: UNet с residual-блоками, down/up-sampling, нормализацией; можно
-  меньше, чем в статье, но должно быть объяснимо.
-- Сэмплирование: цикл от `T` до 1, формула reverse; на последнем шаге не добавлять
-  лишний шум; реализовать DDPM и хотя бы один ускоренный сэмплер (DDIM).
-- Сохранять чекпоинты, loss-кривые, примеры на разных эпохах.
-- Если используете готовые блоки из `diffusers`, ядро обучения/сэмплирования всё
-  равно должно быть в проекте и понятно.
+### Local (uv)
 
-### 4.3. Conditioning
+```bash
+uv sync --all-groups
+# the package is not installed into the venv; use src/ on the path:
+export PYTHONPATH=src            # PowerShell: $env:PYTHONPATH="src"
+uv run python -m mel_diffusion.cli prepare --config configs/default.yaml
+uv run python -m mel_diffusion.cli all --config configs/smoke.yaml
+uv run pytest
+uv run mypy src scripts tests
+```
 
-Нужно реализовать хотя бы один способ условия:
+### Docker
 
-- класс/атрибут: embedding класса, добавляется в time embedding или конкатенируется
-  с признаками;
-- маска: канал маски + известные пиксели;
-- текст: текстовый энкодер (можно маленький/предобученный) + cross-attention;
-- guidance: classifier-free guidance, где условие случайно зануляется при обучении;
-- для inpainting: known pixels + mask как вход, генерация только пропущенной области.
+```bash
+docker compose build
+docker compose run --rm smoke          # small subset, minutes
+docker compose run --rm all            # reduced CPU pipeline
+docker compose run --rm test           # pytest inside the image
+```
 
-Условие должно реально влиять на генерацию. Проверить: при разных условиях получаются
-разные результаты; при `guidance_scale` больше 1 условие усиливается, но diversity
-может падать. Показать это количественно/визуально.
+`./run.sh` builds and runs the CPU pipeline in one command.
 
-### 4.4. Обязательный дополнительный компонент
+The Docker image uses a CPU build of PyTorch; data and the mel cache live in the
+mounted `cache/` directory. The first run downloads the parquet files (about 1.5 GB)
+and preprocesses them once. `configs/smoke.yaml` uses a separate cache tag and only a
+small number of rows, so it does not mix with the full cache.
 
-Выбрать хотя бы одно:
+## Configs
 
-- DDIM/ускоренный сэмплер и сравнение качества/скорости;
-- classifier-free guidance и sweep по scale;
-- latent diffusion с VAE и объяснением, зачем нужен гладкий латент;
-- learned variance / improved DDPM;
-- score-based formulation;
-- super-resolution/inpainting как отдельная conditioned-задача;
-- сравнение schedule (linear vs cosine);
-- distillation/consistency (если успеваете).
+| Config | Purpose |
+|---|---|
+| `configs/default.yaml` | full AudioMNIST, 50 epochs, 3 seeds, DDPM + DDIM sweep |
+| `configs/cpu.yaml` | reduced CPU pipeline for the Docker `all` service |
+| `configs/smoke.yaml` | 2.5k rows, 2 epochs, tiny UNet, few DDIM steps |
+| `configs/mask_only.yaml` | ablation: mask channel, no clean known cells |
+| `configs/unconditional.yaml` | ablation: no conditioning channels |
+| `configs/cosine.yaml` | ablation: cosine noise schedule |
 
-Компонент должен быть не «галочкой», а исследовательским вопросом с ablation.
+CLI overrides win over the YAML file, and the YAML file wins over the dataclass
+defaults:
 
-### 4.5. Baseline и оценка
+```bash
+PYTHONPATH=src uv run python -m mel_diffusion.cli train --config configs/default.yaml \
+  --override training.epochs=2 --override run_name=debug
+```
 
-Baseline:
+Every run writes the resolved `config.yaml` next to its checkpoint.
 
-- реальные данные + классификатор/метрика — верхняя граница;
-- unconditional vs conditional;
-- DDPM vs DDIM при равном числе шагов/времени;
-- разные `T`/`guidance scale`;
-- при желании VAE/GAN как внешний baseline (не главный результат).
+## Reproduce the full experiment
 
-Метрики — по задаче:
+On the GPU host:
 
-- изображения: classifier accuracy на сгенерированных данных (обучить маленький
-  классификатор на real train, прогнать на generated), confusion matrix, FID/IS
-  (если выборка достаточная), precision/recall для генеративных моделей;
-- inpainting/super-resolution: PSNR/SSIM/LPIPS на пропущенной области, accuracy
-  классификатора, визуальные примеры;
-- аудио: classifier accuracy/FID, спектральные метрики, сравнение с real;
-- таблицы: TSTR (train on synthetic, test on real), сохранение маргиналов и
-  корреляций, privacy-метрики при необходимости;
-- diversity: число уникальных режимов, попарные расстояния, mode collapse.
+```bash
+uv sync --all-groups
+export PYTHONPATH=src
+uv run python -m mel_diffusion.cli all --config configs/default.yaml
+uv run python -m mel_diffusion.cli all --config configs/mask_only.yaml
+uv run python -m mel_diffusion.cli all --config configs/unconditional.yaml
+uv run python -m mel_diffusion.cli all --config configs/cosine.yaml
+uv run python -m mel_diffusion.cli report --config configs/default.yaml
+```
 
-Требования к метрикам:
+`all` runs prepare, training for every seed, classifier training, evaluation,
+sampling artifacts, and the HTML report. Existing checkpoints are reused unless
+`--force` is given.
 
-- mean ± std/CI по seed/сэмплам; не один удачный сет;
-- сравнение с baseline и между вариантами;
-- визуальная проверка не заменяет цифры, но дополняет их;
-- если FID на маленьком датасете шумный — сказать это и опереться на classifier
-  metric/PR; не выдавать FID за истину.
+## Metrics and ablations
 
-### 4.6. Ablation
+Metrics:
 
-Минимум два:
+- PSNR/SSIM on the masked cells, with a bootstrap CI and seed-to-seed std;
+- classifier accuracy on real test data, mean fill, and reconstructions;
+- time per sample for DDPM and DDIM;
+- diversity: per-cell std across DDPM samples vs deterministic DDIM.
 
-- число шагов сэмплирования (`T`/DDIM steps) vs качество/время;
-- `guidance_scale` vs condition adherence/diversity;
-- conditioning on/off;
-- noise schedule;
-- архитектура (глубина/каналы/time embedding);
-- маска/known pixels для inpainting;
-- loss weights/`t` sampling.
+Baselines: mean fill, linear interpolation through the hole, real-image ceiling, and
+optionally an unconditional model.
 
-Результат — таблица/график с CI, а не один запуск.
+Ablations:
 
-### 4.7. Визуализация
+1. sampler steps: DDPM-1000 vs DDIM 10/20/50/100/250;
+2. conditioning: full (mask + known), mask-only, unconditional;
+3. mask type and area: time, frequency, rectangle at 10/25/40%;
+4. noise schedule: linear vs cosine.
 
-Обязательно:
+Results are written to `outputs/<run>_seed<k>/metrics.json`; the report aggregates
+seeds and writes `report/index.html`.
 
-- прямой процесс: `x_0, x_t` для нескольких `t`, `alpha_bar`;
-- обратный процесс: траектория генерации одного образца по шагам;
-- сетка сгенерированных примеров по классам/условиям;
-- интерполяция между условиями/латентами, если применимо;
-- ошибки: примеры, где условие не соблюдено, где модель генерирует артефакты;
-- графики метрик vs шаги/guidance;
-- для inpainting — original/mask/reconstruction рядом.
+## Results
 
-## 5. Обязательные артефакты
+The table is filled by the full GPU run; see `report/index.html` for the current
+numbers and figures.
 
-| Артефакт | Где | Что внутри |
-|---|---|---|
-| Репозиторий | GitHub | диффузия, обучение, сэмплирование, тесты, Docker |
-| Данные | скачиваются | train/test, примеры, лицензия |
-| Модель | `outputs/<run>/model.pt` | UNet + конфиг |
-| Диффузия | `src/<pkg>/diffusion/` | schedule, q_sample, reverse, sampler |
-| Сэмплы | `outputs/<run>/samples/` | сетки по условиям |
-| Метрики | `outputs/<run>/metrics.json` | classifier/FID/PSNR/CI |
-| Траектории | `outputs/<run>/trajectory/` | шаги генерации |
-| Отчёт | `report/index.html` | самодостаточный HTML |
-| Тесты | `tests/` | математика, формы, интеграция |
-| README | корень | быстрый старт, результаты, ограничения |
+| Method | PSNR | SSIM | Classifier accuracy | Time, s/sample |
+|---|---:|---:|---:|---:|
+| mean fill | TBD | TBD | TBD | — |
+| DDPM-1000 | TBD | TBD | TBD | TBD |
+| DDIM-50 | TBD | TBD | TBD | TBD |
+| real ceiling | — | — | TBD | — |
 
-## 6. Требования
-
-### 6.1. Функциональные
-
-- `docker compose build` и одна команда запускают обучение, сэмплирование, оценку
-  и отчёт.
-- Есть smoke-конфиг: маленькая подвыборка, 1–2 эпохи, мало шагов, быстрый отчёт.
-- Есть полный конфиг с фиксированным seed и финальными параметрами.
-- Инференс генерирует заданное число примеров по условию и сохраняет их.
-- Модель и сэмплер разделены: можно менять число шагов/guidance без переобучения.
-
-### 6.2. Инженерные
-
-- Docker: данные и предобработка на сборке; код последним; read-only данные,
-  writable outputs; `.dockerignore`.
-- Зависимости зафиксированы; версия Python зафиксирована; CPU-запуск реален.
-- Типизация: публичные функции, `mypy`, размерности тензоров.
-- Конфиг: один источник; CLI > файл > дефолты; без гиперпараметров в env.
-- Логирование: логгер, а не `print`; loss и метрики по эпохам.
-- Тесты: математика диффузии, формы, сэмплер, conditioning, интеграция.
-- Нет Jupyter как финального артефакта.
-
-### 6.3. Отчёт
-
-Отчёт должен содержать:
-
-1. постановку задачи и выбранную модификацию;
-2. данные, split, примеры, лицензию;
-3. математику прямого/обратного процесса;
-4. архитектуру и conditioning;
-5. параметры обучения, seed, бюджет;
-6. метрики: classifier/FID/PSNR/PR с baseline и CI;
-7. ablation: шаги, guidance, conditioning, schedule;
-8. траектории и сетки примеров;
-9. ошибки/артефакты/mode collapse;
-10. ограничения, команды воспроизведения, железо, версии, время.
-
-### 6.4. Тесты
-
-Минимум:
-
-- `test_diffusion.py`: формы `q_sample`, диапазон, монотонность `alpha_bar`,
-  корректность `x_T` около шума;
-- `test_reverse.py`: форма шага, последний шаг без лишнего шума, DDIM детерминирован
-  по seed;
-- `test_conditioning.py`: формы условия, влияние на выход, guidance;
-- `test_classifier.py`: классификатор на real data даёт разумную accuracy;
-- `test_integration.py`: 1 шаг обучения + несколько шагов сэмплирования + метрики +
-  отчёт на маленьком конфиге.
-
-## 7. Формальные критерии приёмки
-
-`Б` — без этого не принимается; `П` — для полного балла; `Р` — рекомендация.
-
-| ID | Критерий | Уровень | Доказательство |
-|---|---|---|---|
-| G1 | Собственная реализация прямого/обратного процесса | Б | код + объяснение |
-| G2 | Корректная математика: schedule, `q_sample`, reverse | Б | код + тесты |
-| G3 | Обучение предсказанию шума/score и сэмплирование | Б | кривые + сэмплы |
-| G4 | Conditioning, который реально влияет на генерацию | Б | код + визуализация |
-| G5 | Модификация относительно примера MNIST, явно описана | Б | README + отчёт |
-| G6 | Количественная метрика качества + baseline | Б | `metrics.json` |
-| G7 | ≥2 ablation (шаги/guidance/conditioning/schedule) | Б | отчёт |
-| G8 | ≥3 seed/сэмпл-набора, mean ± CI | Б | отчёт |
-| G9 | Траектории, сетки, ошибки/артефакты | Б | `report/figures` |
-| G10 | Docker, запуск одной командой | Б | демо |
-| G11 | EDA/HTML-отчёт из контейнера | Б | `report/*.html` |
-| G12 | Типизация, `mypy`, размерности | Б | `mypy` + код |
-| G13 | Unit + integration тесты | Б | `pytest` |
-| G14 | Конфиг, seed, версии, README | Б | файлы |
-| G15 | Объяснение математики и сэмплера на показе | Б | устно |
-| G16 | Smoke-режим | П | `configs/smoke.yaml` |
-| G17 | Полный запуск укладывается в разумное время CPU | Р | README |
-| G18 | Pretrained модель не является главным результатом | Б | код + отчёт |
-
-## 8. Требования, появившиеся по ходу семестра
-
-| Требование | Откуда | Как закрыть |
-|---|---|---|
-| Отчёт и EDA внутри контейнера | `пмо_2`, §2 | `report/*.html` |
-| Автоскачивание данных | `пмо_3`, §1 | Dockerfile/скрипт |
-| Предобработка на сборке | `пмо_3`, §1 | слои Dockerfile |
-| Конфиг без env | `пмо_3`, §1 | типизированный конфиг |
-| Несколько seed и CI | `пмо_2`, §3 | 3–5 запусков |
-| Типизация и размерности | `пмо_2`, §4; `пмо_4`, §2 | `mypy`, комментарии |
-| Интеграционный тест | `пмо_5`, §3 | `test_integration.py` |
-| Визуализация промежуточных состояний | `пмо_5`, §1 | траектории, сетки |
-| Без Jupyter как финального продукта | `пмо_2`, §2 | код + HTML |
-| Не подавать target на вход | `пмо_4`, §4 | проверить condition/inference |
-| Не повторять пример с занятия | `пмо_5`, §1 | модификация + research question |
-
-## 9. Антипаттерны
-
-- Только `diffusers` pipeline: «загрузил Stable Diffusion и сгенерировал».
-- Нет математики и объяснения, что происходит на каждом шаге.
-- Только красивые картинки; нет количественной метрики и baseline.
-- Ошибка в прямом процессе (все `x_t` независимо от `x_0`) без сравнения с
-  корректным вариантом.
-- Classification metric считается на модели, обученной на сгенерированных данных;
-  или классификатор тренируется на тесте.
-- Нет ablation: непонятно, что именно дало качество.
-- Один seed/один удачный набор сэмплов.
-- Точный повтор MNIST-примера с занятия.
-- Pretrained Stable Diffusion как главный результат.
-- Нет анализа артефактов/mode collapse; ограничения не описаны.
-- Ноутбук вместо пайплайна; ручное скачивание; абсолютные пути; нет типизации.
-
-## 10. План и показ
-
-1. Неделя 1: данные, EDA, модификация и research question, прямая диффузия.
-2. Неделя 2: UNet, обучение, первые сэмплы, classifier baseline.
-3. Неделя 3: conditioning/DDIM/guidance, метрики, ablation.
-4. Неделя 4: seeds/CI, отчёт, тесты, Docker с чистого клона, показ.
-
-На показе: GitHub, smoke-запуск, сетка сэмплов, траектория генерации, таблица метрик,
-ablation, объяснение формул и того, чем задача отличается от примера с занятия.
-
-## 11. Структура репозитория
-
-См. общую структуру в [`../README.md`](../README.md). Для этой лабораторной
-рекомендуется добавить:
+## Artifacts
 
 ```text
-configs/default.yaml
-configs/smoke.yaml
-src/<pkg>/diffusion/       # schedule, q_sample, reverse, samplers
-src/<pkg>/models/          # UNet, time embedding, conditioning
-src/<pkg>/train.py
-src/<pkg>/sample.py
-src/<pkg>/evaluate.py      # classifier metric, FID/PSNR
-src/<pkg>/viz/             # trajectories, grids
-tests/test_diffusion.py
-tests/test_reverse.py
-tests/test_integration.py
+outputs/<run>_seed<k>/
+  model.pt          # EMA weights + config + mel stats
+  config.yaml
+  history.csv
+  loss.png
+  metrics.json
+  samples/          # masks, forward ladder, reconstruction, trajectory
+  audio/            # original + Griffin-Lim reconstruction examples
+report/index.html   # self-contained report
 ```
 
-## 12. Definition of Done
+`cache/` and `outputs/` are not committed. `report/index.html` is the final
+self-contained artifact.
 
-- [ ] Модификация относительно MNIST-примера сформулирована и обоснована.
-- [ ] Прямой/обратный процесс реализованы и покрыты тестами.
-- [ ] Модель обучена; сэмплы и траектории сохранены.
-- [ ] Есть conditioning, который влияет на генерацию.
-- [ ] Есть количественная метрика и baseline.
-- [ ] Есть ≥2 ablation с CI.
-- [ ] Есть анализ артефактов/mode collapse.
-- [ ] `docker compose build` и smoke-запуск проходят с чистого клона.
-- [ ] `report/index.html` и `metrics.json` создаются в контейнере.
-- [ ] `mypy` и `pytest` проходят.
-- [ ] На показе объясняются формулы, сэмплер и ограничения.
+## Hardware and versions
 
-## 13. Вопросы к преподавателю
+The full run used a remote GTX 1080 Ti (11 GB, driver 570.133.07, CUDA 12.8) and
+PyTorch 2.5.1. The CPU config is reduced but runs the same code path; the smoke
+config finishes in minutes. Versions are pinned in `pyproject.toml`/`uv.lock`.
 
-1. Достаточно ли модификации «другой датасет + DDIM», или нужен более сильный
-   исследовательский вопрос?
-2. Можно ли использовать pretrained Stable Diffusion как baseline?
-3. Можно ли использовать `diffusers` для UNet-блоков, если ядро своё?
-4. Какой метрике доверять на маленьком датасете: classifier accuracy или FID?
-5. Нужен ли VAE/latent diffusion или можно пиксельную диффузию?
-6. Сколько эпох/шагов считается разумным для CPU?
-7. Нужен ли inpainting или можно class-conditional на другом датасете?
+## Limitations
 
-## 14. Источники
+- AudioMNIST is clean, short, single-word speech at 16 kHz; results need not transfer
+  to noisy or long recordings.
+- The classifier metric sees the whole reconstructed spectrogram; the known region is
+  part of the condition, so the metric measures whether the filled part preserves the
+  digit. Mean fill is the baseline that isolates this effect.
+- Griffin-Lim is an approximate phase reconstruction; audio examples are qualitative,
+  while all metrics are computed on spectrograms.
+- Feature-FID on a few hundred test examples is noisy and is reported only as a
+  secondary number.
 
-- `пмо_1.md`, §1, §7 — генеративные модели и диффузия как тема.
-- `пмо_2.md`, §2–4 — отчёт, seed, типизация, данные и baseline.
-- `пмо_3.md`, §1 — данные/предобработка на сборке.
-- `пмо_4.md`, §3–4 — интеграционные тесты, target на входе, объяснение задачи.
-- `пмо_5.md`, §1 — разбор MNIST-диффузии, UNet, classifier metric, запрет точного
-  повтора; §3 — интеграционные тесты.
-- Сообщение с темами — генеративные модели, преимущественно диффузия.
+## Structure
+
+```text
+configs/                  experiment configs
+src/mel_diffusion/
+  config.py               typed config + overrides
+  data.py                 download, log-mel cache, speaker split, masks
+  diffusion/schedule.py   alpha/beta, q_sample
+  diffusion/samplers.py   DDPM, DDIM, inpainting replacement
+  models/unet.py          UNet with time embedding
+  models/classifier.py    downstream metric CNN
+  train.py                training loop, EMA, classifier
+  sample.py               grids, trajectories, audio
+  evaluate.py             metrics, baselines, ablations
+  metrics.py              PSNR/SSIM/CI/FID
+  viz.py                  figures
+  report.py               self-contained HTML
+  cli.py                  prepare/train/sample/evaluate/report/all
+scripts/prepare_data.py
+tests/                    math, shapes, reverse, classifier, integration
+Dockerfile, docker-compose.yml, run.sh, run_all.sh
+```

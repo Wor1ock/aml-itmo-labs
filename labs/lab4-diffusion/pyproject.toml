@@ -1,0 +1,68 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mel-diffusion"
+version = "0.1.0"
+description = "Mask-conditioned diffusion inpainting of log-mel spectrograms"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "torch==2.5.1",
+    "torchaudio==2.5.1",
+    "numpy>=1.26",
+    "pyarrow>=15.0",
+    "soundfile>=0.12",
+    "huggingface_hub>=0.24",
+    "pyyaml>=6.0",
+    "matplotlib>=3.8",
+    "jinja2>=3.1",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.10",
+    "pytest>=8.0",
+    "types-PyYAML",
+]
+
+[tool.uv]
+package = true
+
+# CPU wheels on Windows, CUDA 12.1 wheels on Linux (GTX 1080 Ti, sm_61).
+# The Dockerfile overrides the Linux torch install with a CPU wheel.
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'win32'" },
+    { index = "pytorch-cu121", marker = "sys_platform == 'linux'" },
+]
+torchaudio = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'win32'" },
+    { index = "pytorch-cu121", marker = "sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu121"
+url = "https://download.pytorch.org/whl/cu121"
+explicit = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mel_diffusion"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src", "scripts", "tests"]
+strict = true
+ignore_missing_imports = true
+warn_unused_ignores = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["src"]

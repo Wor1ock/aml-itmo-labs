@@ -1,0 +1,10 @@
+.venv/
+cache/
+outputs/
+data/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+task_plan.md
+notes.md

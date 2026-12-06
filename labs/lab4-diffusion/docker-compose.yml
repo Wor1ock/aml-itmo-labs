@@ -1,0 +1,61 @@
+services:
+  all:
+    build:
+      context: .
+      target: runtime
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./cache:/app/cache
+      - ./outputs:/app/outputs
+      - ./report:/app/report
+      - ./configs:/app/configs:ro
+    command: ["all", "--config", "configs/cpu.yaml"]
+
+  smoke:
+    build:
+      context: .
+      target: runtime
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./cache:/app/cache
+      - ./outputs:/app/outputs
+      - ./report:/app/report
+      - ./configs:/app/configs:ro
+    command: ["all", "--config", "configs/smoke.yaml", "--force"]
+
+  train:
+    build:
+      context: .
+      target: runtime
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./cache:/app/cache
+      - ./outputs:/app/outputs
+      - ./configs:/app/configs:ro
+    command: ["train", "--config", "configs/default.yaml"]
+
+  report:
+    build:
+      context: .
+      target: runtime
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./cache:/app/cache
+      - ./outputs:/app/outputs
+      - ./report:/app/report
+      - ./configs:/app/configs:ro
+    command: ["report", "--config", "configs/default.yaml"]
+
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      target: dev
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./cache:/app/cache
+      - ./outputs:/app/outputs
+      - ./report:/app/report
+      - ./configs:/app/configs:ro
+      - ./tests:/app/tests:ro
+    command: ["-q"]
