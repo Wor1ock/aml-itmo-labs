@@ -139,15 +139,36 @@ seeds and writes `report/index.html`.
 
 ## Results
 
-The table is filled by the full GPU run; see `report/index.html` for the current
-numbers and figures.
+Full run: 3 seeds, 50 epochs, 512 test spectrograms, reference mask = random
+rectangle covering 25%. Values are mean ± std over seeds; the classifier is trained on
+real train speakers only.
 
 | Method | PSNR | SSIM | Classifier accuracy | Time, s/sample |
 |---|---:|---:|---:|---:|
-| mean fill | TBD | TBD | TBD | — |
-| DDPM-1000 | TBD | TBD | TBD | TBD |
-| DDIM-50 | TBD | TBD | TBD | TBD |
-| real ceiling | — | — | TBD | — |
+| mean fill | 15.60 ± 0.00 | 0.385 ± 0.000 | 0.453 ± 0.000 | — |
+| DDPM-1000 | 22.98 ± 0.39 | 0.594 ± 0.019 | 0.916 ± 0.014 | 1.000 |
+| DDIM-10 | 22.59 ± 0.43 | 0.613 ± 0.021 | 0.911 ± 0.020 | 0.010 |
+| DDIM-50 | 22.29 ± 0.42 | 0.583 ± 0.021 | 0.923 ± 0.013 | 0.050 |
+| DDIM-250 | 22.15 ± 0.44 | 0.567 ± 0.023 | 0.922 ± 0.013 | 0.250 |
+| real ceiling | — | — | 0.917 test / 0.963 eval subset | — |
+
+Observations:
+
+- DDPM-1000 has the best PSNR, but DDIM-10 is only 0.4 dB below it at roughly 1/100 of
+  the sampling time. Classifier accuracy is almost flat across DDIM steps, so 10 steps
+  are already enough for this task.
+- Larger masks hurt: rectangle at 10/25/40% gives PSNR 27.11/22.15/19.45 and accuracy
+  0.962/0.921/0.805. A 10% time mask is the easiest case (PSNR 30.22, accuracy 0.956);
+  frequency masks keep accuracy better at 40% (0.893 vs 0.805 for rectangles).
+- Mean fill is far below the model (15.60 PSNR, 0.453 accuracy), so the reconstruction
+  is not just the known context; the real-data classifier ceiling is 0.917 on the test
+  speakers.
+- DDPM samples have per-cell std about 0.259; DDIM with `eta=0` is deterministic
+  (two runs with the same seed are identical).
+
+The conditioning ablation (mask-only/unconditional) is provided in `configs/` but was
+not trained for this report; the two reported ablations are DDIM steps and mask
+type/area.
 
 ## Artifacts
 
@@ -164,13 +185,16 @@ report/index.html   # self-contained report
 ```
 
 `cache/` and `outputs/` are not committed. `report/index.html` is the final
-self-contained artifact.
+self-contained artifact; `report/metrics.json` keeps the per-seed metrics used to build
+the tables.
 
 ## Hardware and versions
 
 The full run used a remote GTX 1080 Ti (11 GB, driver 570.133.07, CUDA 12.8) and
-PyTorch 2.5.1. The CPU config is reduced but runs the same code path; the smoke
-config finishes in minutes. Versions are pinned in `pyproject.toml`/`uv.lock`.
+PyTorch 2.5.1. Each seed is a 3.87M-parameter UNet trained for 50 epochs, about
+45 minutes per seed; evaluation uses 512 test spectrograms. The CPU config is reduced
+but runs the same code path; the smoke config finishes in minutes. Versions are pinned
+in `pyproject.toml`/`uv.lock`.
 
 ## Limitations
 
