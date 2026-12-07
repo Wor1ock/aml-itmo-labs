@@ -201,7 +201,7 @@ def mel_to_audio(norm_mel: torch.Tensor, stats: dict[str, Any], cfg: Config, n_i
         sample_rate=cfg.data.sample_rate,
         f_min=cfg.data.f_min,
         f_max=cfg.data.f_max,
-        driver="gelsy",
+        driver="gelsd",
     )
     griffin = torchaudio.transforms.GriffinLim(
         n_fft=cfg.data.n_fft,
