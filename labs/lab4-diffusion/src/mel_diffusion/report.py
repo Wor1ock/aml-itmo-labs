@@ -253,6 +253,8 @@ def _conditioning_table(groups: dict[str, list[tuple[Path, dict[str, Any]]]]) ->
                 delta,
             ]
         )
+    if len(rows) < 2:
+        return ""
     return _table(["Условие", "seed", "PSNR", "SSIM", "Accuracy", "Δ PSNR"], rows)
 
 
@@ -354,6 +356,11 @@ def build_report(cfg: Config, outputs_dir: str | Path = "outputs") -> Path:
         if not np.isnan(mean) and mean > best_psnr:
             best_psnr = mean
             best_key = key
+    best_label = "—"
+    if best_key == "ddpm":
+        best_label = f"DDPM-{cfg0.get('diffusion', {}).get('T', '?')}"
+    elif best_key is not None:
+        best_label = best_key.replace("ddim_", "DDIM-")
     real_acc = _mean_std([float(m["classifier"]["real_acc"]) for _, m in first_runs])[0]
     test_acc = [m["classifier"].get("test_acc_full") for _, m in first_runs]
     test_acc_val = next((float(x) for x in test_acc if x is not None), float("nan"))
@@ -364,7 +371,7 @@ def build_report(cfg: Config, outputs_dir: str | Path = "outputs") -> Path:
       <div class="card"><div class="k">Classifier, real test</div><div class="v">{fmt(test_acc_val, 3)}</div></div>
       <div class="card"><div class="k">Classifier, eval subset</div><div class="v">{fmt(real_acc, 3)}</div></div>
       <div class="card"><div class="k">Лучший PSNR</div><div class="v">{fmt(best_psnr, 2)}</div></div>
-      <div class="card"><div class="k">Лучший сэмплер</div><div class="v">{best_key or '—'}</div></div>
+      <div class="card"><div class="k">Лучший сэмплер</div><div class="v">{best_label}</div></div>
       <div class="card"><div class="k">Параметров UNet</div><div class="v">{n_params:,}</div></div>
     </div>
     """
@@ -440,12 +447,19 @@ inpainting: на каждом шаге известные клетки заме�
     <p>Классификатор на реальном тесте: {fmt(test_acc_val, 3)}; на eval-подвыборке: {fmt(real_acc, 3)}.
     PSNR/SSIM считаются по вырезанным клеткам; ± — std по seed'ам, CI — средний 95% bootstrap CI по примерам.
     Mean fill — простая baseline: пропущенные клетки заполняются средним по train.</p>
-    <p>DDPM-1000 и DDIM-{best_key.split('_')[1] if best_key and best_key.startswith('ddim') else '?'} сравниваются
-    на одном и том же наборе масок; время — на один пример, замер на GPU.</p>
+    <p>DDPM-1000 и DDIM сравниваются на одном и том же наборе масок; время — на один пример, замер на GPU.
+    Лучший PSNR в таблице — у {best_label}; DDIM при малом числе шагов дешевле по времени.</p>
     """
 
     ablation_text = "<h3>Тип и площадь маски</h3>" + mask_table
-    ablation_text += "<h3>Conditioning</h3>" + cond_table
+    if cond_table:
+        ablation_text += "<h3>Conditioning</h3>" + cond_table
+    else:
+        ablation_text += (
+            "<h3>Conditioning</h3><p>В текущем прогоне обучен только full-вариант; "
+            "mask-only/unconditional вынесены в отдельные конфиги и в этот отчёт не включены. "
+            "Основные ablation здесь — шаги DDIM и тип/площадь маски.</p>"
+        )
     ablation_text += "<h3>Стохастичность</h3>" + div_table
 
     errors_text = """
@@ -463,6 +477,7 @@ inpainting: на каждом шаге известные клетки заме�
       <li>Griffin-Lim даёт приблизительную фазу; аудио в отчёте — качественная иллюстрация, метрики считаются по спектрограммам.</li>
       <li>Feature-FID на маленькой тестовой выборке шумный; основной упор — PSNR/SSIM и accuracy классификатора.</li>
       <li>Тестовые дикторы незнакомы модели; это честнее, но качество ниже, чем при случайном split.</li>
+      <li>Ablation conditioning (mask-only/unconditional) не входит в текущий прогон; его можно запустить отдельными конфигами.</li>
     </ul>
     """
 
